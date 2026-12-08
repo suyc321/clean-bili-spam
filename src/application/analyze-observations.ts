@@ -24,6 +24,7 @@ import type {
 import { detectReviewTriggers } from "../features/review-trigger";
 import {
   MAX_PROMPT_VIDEOS,
+  evidenceSignature,
   promptVersionForCriteria,
   requestAiReview,
   testAiConnection,
@@ -243,8 +244,12 @@ export async function analyzeObservations(
 
   for (const entry of ingested) {
     const { observation, profile, videos } = entry;
-    // 读取未过期的 AI 判定结论。
-    const aiReview = await getFreshAiReview(observation.accountKey);
+    // 读取未过期的 AI 判定结论。证据签名让资料或投稿标题变化时结论提前失效，
+    // 不必干等 7 天 TTL——账号改简介正是营销号常见动作。
+    const aiReview = await getFreshAiReview(
+      observation.accountKey,
+      evidenceSignature(profile, videos),
+    );
     analyses.push(
       await buildAccountAnalysis({
         accountKey: observation.accountKey,

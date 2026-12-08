@@ -176,6 +176,12 @@ export interface AiReviewRecord {
   model: string;
   /** 复核时间戳（毫秒），超过 TTL 的结论不再参与判定。 */
   reviewedAtMs: number;
+  /**
+   * 产出该结论时所用证据的签名（见 ai/review-client 的 evidenceSignature）。
+   * 昵称、简介、粉丝/投稿数或进入提示词的标题变化后签名不同，结论提前失效。
+   * 旧记录没有这个字段，视为已过期。
+   */
+  evidenceSignature?: string;
 }
 
 /** 待处理清单条目：用户标记为「稍后人工复核」的账号。 */
@@ -290,7 +296,7 @@ export type CoverColor = "dark" | "light" | "gray";
 /** 用户可调整的插件设置。 */
 export interface ExtensionSettings {
   /**
-   * 是否在页面上显示标签。
+   * 是否在支持的 B 站页面上显示判定标签（默认关闭）。
    * AI 概率的 60/80 分档只影响徽章颜色和弱化遮罩，见 content/badge-renderer.ts。
    */
   showBadges: boolean;
@@ -300,11 +306,11 @@ export interface ExtensionSettings {
    */
   automaticallyDimHighRisk: boolean;
   /**
-   * 推荐流里商业广告和强插卡片的处理方式（默认遮挡）。
+   * 推荐流里商业广告和强插卡片的处理方式（默认直接隐藏）。
    *
    * 首页推荐流里，普通投稿在 `.bili-feed-card` 中且链接含 `/video/`。
-   * 官方强插是 `.floor-single-card`，没有投稿链接。`cover` 盖住后者，
-   * 以及推荐流里同样没有投稿链接的商业广告；`remove` 直接把它们从页面隐藏。
+   * 官方强插是 `.floor-single-card`，没有投稿链接。`remove` 直接把它们
+   * 从页面隐藏，后面的内容自动补位；`cover` 则只盖一层遮罩。
    */
   feedAdMode: FeedAdMode;
   /**
@@ -358,7 +364,7 @@ export interface ExtensionSettings {
    */
   enrichAccountInfo: boolean;
   /**
-   * 是否在 Service Worker 控制台打印每次判定的请求与响应（默认开启）。
+   * 是否在 Service Worker 控制台打印每次判定的请求与响应（默认关闭）。
    * 只影响这条调试输出，不改变判定请求本身。
    */
   logAiExchange: boolean;

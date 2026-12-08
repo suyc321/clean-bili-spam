@@ -344,18 +344,30 @@ export async function getAiReview(
 
 /**
  * 读取未过期的 AI 判定结论。
- * @returns 结论存在且在保鲜期内时返回，否则 undefined
+ *
+ * @param accountKey 账号主键
+ * @param evidenceSignature 当前证据的签名；传入时，结论必须由完全相同的证据产出。
+ *   旧记录没有签名，无法确认对应哪份证据，按过期处理。
+ * @returns 结论存在、在保鲜期内且签名匹配时返回，否则 undefined
  */
 export async function getFreshAiReview(
   accountKey: AccountKey,
+  evidenceSignature?: string,
 ): Promise<AiReviewRecord | undefined> {
   const review = await getAiReview(accountKey);
   if (review === undefined) {
     return undefined;
   }
-  return Date.now() - review.reviewedAtMs <= AI_REVIEW_TTL_MS
-    ? review
-    : undefined;
+  if (Date.now() - review.reviewedAtMs > AI_REVIEW_TTL_MS) {
+    return undefined;
+  }
+  if (
+    evidenceSignature !== undefined &&
+    review.evidenceSignature !== evidenceSignature
+  ) {
+    return undefined;
+  }
+  return review;
 }
 
 /** 追加一条 AI 审计记录并按上限裁剪旧记录。 */

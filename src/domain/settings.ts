@@ -8,9 +8,9 @@ import type { CoverColor, ExtensionSettings, FeedAdMode } from "./types";
 
 /** 出厂默认设置。 */
 export const DEFAULT_SETTINGS: ExtensionSettings = {
-  showBadges: true,
+  showBadges: false, // 标签默认关闭：不打扰页面，需要时在设置页打开
   automaticallyDimHighRisk: false, // 弱化默认关闭：只影响 AI 概率 ≥80 的展示
-  feedAdMode: "cover", // 广告和强插默认遮挡：盖住推荐位里没有投稿链接的卡片
+  feedAdMode: "remove", // 广告和强插默认直接隐藏：推广位不占用页面位置
   coverColor: "dark", // 遮罩默认纯黑，与早期广告遮挡一致
   retentionDays: 90,
   maxVideosPerAccount: 20,

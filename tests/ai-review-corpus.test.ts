@@ -221,15 +221,34 @@ describe("ingest 与 AI 复核的判定口径一致性", () => {
     );
   });
 
+  it("证据不变时命中缓存，标题变化后结论提前失效", async () => {
+    await enableAi();
+    await ingestSharedVideo();
+    stubLowProbabilityAi();
+    await reviewAccountWithAi(TARGET);
+
+    // 同样的资料与标题：直接复用 7 天内的结论，不算过期。
+    const unchanged = await analyzeObservations([
+      makeObservation(TARGET, "2001", "关于宠物日常记录的第一条长标题"),
+    ]);
+    expect(unchanged[0]!.review.kind).toBe("ai");
+
+    // 标题变了，证据签名随之变化：旧结论不再代表当前账号，回到触发器状态。
+    const changed = await analyzeObservations([
+      makeObservation(TARGET, "2001", "改过标题的宠物日常记录"),
+    ]);
+    expect(changed[0]!.review.kind).not.toBe("ai");
+  });
+
   it("复核失败时抛错，且不留下半条结论", async () => {
     await enableAi();
     await ingestSharedVideo();
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(new Response("{}", { status: 429 })),
+      vi.fn().mockResolvedValue(new Response("{}", { status: 401 })),
     );
 
-    await expect(reviewAccountWithAi(TARGET)).rejects.toThrow("限流");
+    await expect(reviewAccountWithAi(TARGET)).rejects.toThrow("鉴权失败");
     // 失败不写入 ai_reviews：账号保持「已触发待复核」，而不是变成「已复核 0%」。
     expect(await getFreshAiReview(TARGET)).toBeUndefined();
 

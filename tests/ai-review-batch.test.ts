@@ -164,7 +164,7 @@ describe("批量 AI 复核", () => {
                 { status: 200 },
               ),
             )
-          : Promise.resolve(new Response("boom", { status: 500 }));
+          : Promise.resolve(new Response("boom", { status: 400 }));
       }),
     );
     await seedAccount("1003");

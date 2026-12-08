@@ -45,6 +45,7 @@ import {
   type CardPayload,
 } from "./card-enrichment";
 import { ensureCardCover, removeCardCover } from "./card-cover";
+import { waitForDocumentElement } from "./document-ready";
 import { AD_COVER_SELECTOR, syncAdCovers } from "./feed-ad-cover";
 import { summarizePageCards } from "./page-stats";
 
@@ -70,6 +71,8 @@ const pendingCards = new Set<HTMLElement>();
 const renderedCards = new Map<HTMLElement, ExtractedCard>();
 /** 设置缓存；Service Worker 不可达时退回默认值。 */
 let settings: ExtensionSettings = DEFAULT_SETTINGS;
+/** 本地设置是否已读到；根节点晚到时据此决定要不要立刻补扫。 */
+let settingsLoaded = false;
 /** 本地设置读到之前不盖，避免把用户关掉的遮罩先闪一下。 */
 let coverReady = false;
 /** 最近一次扫描的页面摘要，供 Popup 查询。 */
@@ -120,6 +123,7 @@ async function initialize(): Promise<void> {
   } catch (error) {
     console.warn("[B站内容净化助手] 无法读取设置，使用默认值。", error);
   }
+  settingsLoaded = true;
   coverReady = true;
   syncAdCovers(document, settings.feedAdMode, settings.coverColor);
   // 同步本地拉黑记录，让面板按钮显示「取消拉黑」状态。
@@ -164,9 +168,38 @@ function refreshAdCoverFrom(node: Node): void {
 /** 监听页面变化：新格子先盖广告，扫描仍走防抖。 */
 function observePageChanges(): void {
   const root = document.documentElement;
-  if (root === null) {
+  if (root !== null) {
+    attachPageObserver(root);
     return;
   }
+  // document_start 时 <html> 可能还没创建。早先这里直接 return，导致观察器、
+  // 路由监听和兜底轮询全部没有挂上，启动时那次空扫描之后再也不会扫描。
+  // 等根节点出现后补挂，并补一次扫描，把这段时间已经解析出来的内容收进来。
+  waitForDocumentElement(
+    () => document.documentElement,
+    (ready) => {
+      attachPageObserver(ready);
+      // 必须全量扫描：根节点出现前已经解析出来的卡片不在 pendingCards 里，
+      // 增量扫描会因为没有候选而直接跳过，徽章就永远挂不上。
+      // 设置还没读到时交给 initialize：它会按用户设置再做首次全量扫描，
+      // 避免用默认值先闪一遍不该显示的徽章。
+      if (settingsLoaded) {
+        void scanAndRender(true);
+      }
+    },
+    (task, delayMs) => {
+      window.setTimeout(task, delayMs);
+    },
+    {
+      onGiveUp: () => {
+        console.warn("[B站内容净化助手] 页面根节点迟迟未出现，已停止等待。");
+      },
+    },
+  );
+}
+
+/** 在页面根节点上挂 MutationObserver、路由监听与兜底轮询。 */
+function attachPageObserver(root: HTMLElement): void {
   const observer = new MutationObserver((mutations) => {
     // 只关心视频卡片节点的新增，并把新增卡片收集为增量扫描候选，
     // 避免长列表页面上每次都全量遍历。广告遮罩不走这条防抖。

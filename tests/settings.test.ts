@@ -10,7 +10,6 @@ import {
 describe("设置归一化", () => {
   it("旧版本设置缺少 showOnboarding 时补默认值", () => {
     const normalized = normalizeSettings({
-      showBadges: true,
       automaticallyDimHighRisk: false,
       retentionDays: 90,
       maxVideosPerAccount: 20,
@@ -31,7 +30,8 @@ describe("设置归一化", () => {
     expect(normalized.aiEndpoint).toBe("");
     expect(normalized.aiApiKey).toBe("");
     expect(normalized.aiModel).toBe("");
-    expect(normalized.feedAdMode).toBe("cover");
+    expect(normalized.showBadges).toBe(false);
+    expect(normalized.feedAdMode).toBe("remove");
     expect(normalized.coverColor).toBe("dark");
     expect(normalized.logAiExchange).toBe(false);
   });
@@ -56,7 +56,7 @@ describe("设置归一化", () => {
       feedAdMode: "nuke" as never,
       coverColor: "pink" as never,
     });
-    expect(normalized.feedAdMode).toBe("cover");
+    expect(normalized.feedAdMode).toBe("remove");
     expect(normalized.coverColor).toBe("dark");
   });
 
