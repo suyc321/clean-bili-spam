@@ -16,6 +16,10 @@
  * - `.video-page-special-card-small`：右侧推荐流里的课程/特殊推广卡。
  * 视频页只在 pathname 以 `/video/` 开头时处理，避免影响其他 www 页面。
  *
+ * 搜索页的推广卡是带 `/video/BV` 链接的普通 `.bili-video-card`，不能按
+ * 「没有投稿链接」识别。这里额外识别广告角标 `--stats--ad` 和
+ * `cm.bilibili.com` 计费链接，覆盖搜索结果、相关推荐里的推广位。
+ *
  * 「直接隐藏」等价于广告拦截器的元素隐藏规则：节点保留（display: none），
  * 切回其他档位时恢复。首页 feed 是 CSS Grid，视频页广告隐藏后父容器会
  * 自动塌陷，不会留下明显空洞。
@@ -31,12 +35,22 @@ import { ensureCardCover, removeCardCover, setCardHidden } from "./card-cover";
 /** 首页推荐流格子、分区强插格子，以及独立的直播卡。 */
 const CARD_SELECTOR = ".bili-feed-card, .floor-single-card, .bili-live-card";
 
+/**
+ * 广告角标与计费链接。
+ *
+ * 搜索页的推广卡本身是 `.bili-video-card`，还带着 `/video/BV` 链接，
+ * 只按「没有投稿链接」识别会漏掉。广告角标的类名 `--stats--ad` 和
+ * `cm.bilibili.com` 计费链接是更直接的广告标记。
+ */
+const AD_MARKER_SELECTOR =
+  '.bili-video-card__stats--ad, a[href*="cm.bilibili.com"]';
+
 /** 视频播放页的广告容器。 */
 const VIDEO_AD_SELECTOR =
   ".ad-report, .video-resource-list .activity-m-v1, .video-page-special-card-small";
 
-/** 监听新增节点时使用的合并选择器（首页 + 视频页）。 */
-export const AD_COVER_SELECTOR = `${CARD_SELECTOR}, ${VIDEO_AD_SELECTOR}`;
+/** 监听新增节点时使用的合并选择器（首页 + 视频页 + 广告标记）。 */
+export const AD_COVER_SELECTOR = `${CARD_SELECTOR}, ${VIDEO_AD_SELECTOR}, ${AD_MARKER_SELECTOR}`;
 
 /** 当前路径是否为视频播放页。 */
 export function isVideoPagePath(pathname: string): boolean {
@@ -130,6 +144,62 @@ function syncFeedCards(
   }
 }
 
+/** 广告标记所在的卡片；标记本身在卡片内部时向上找。 */
+function adCardOf(element: HTMLElement): HTMLElement | undefined {
+  return (
+    element.closest<HTMLElement>(
+      ".bili-video-card, .bili-feed-card, .feed-card, .floor-single-card, .bili-live-card",
+    ) ?? undefined
+  );
+}
+
+/**
+ * 按广告标记处理卡片，覆盖搜索页这类「带投稿链接的推广位」。
+ *
+ * 标记用 dataset 记住：B 站复用卡片、角标消失后恢复显示；
+ * 只恢复自己标记过的卡片，不碰正常投稿。
+ */
+function syncAdMarkerCards(
+  root: ParentNode,
+  mode: FeedAdMode,
+  color: CoverColor,
+): void {
+  const marked = new Set<HTMLElement>();
+  for (const marker of collectMatches(root, AD_MARKER_SELECTOR)) {
+    const card = adCardOf(marker);
+    if (card !== undefined) {
+      marked.add(card);
+    }
+  }
+  for (const card of marked) {
+    card.dataset.kcfAdMarker = "true";
+    applyAdMode(feedSlotOf(card), mode, color);
+  }
+  for (const card of document.querySelectorAll<HTMLElement>(
+    '[data-kcf-ad-marker="true"]',
+  )) {
+    if (marked.has(card)) {
+      continue;
+    }
+    // 还带着广告标记就继续藏；标记消失才说明 B 站把卡片复用成了正常内容。
+    if (
+      card.matches(AD_MARKER_SELECTOR) ||
+      card.querySelector(AD_MARKER_SELECTOR) !== null
+    ) {
+      continue;
+    }
+    // 同时仍被「没有投稿链接」规则命中的强插，交给 syncFeedCards 管理，
+    // 这里恢复会把它重新露出来。
+    if (card.matches(CARD_SELECTOR) && isForcedFeedCard(card)) {
+      continue;
+    }
+    delete card.dataset.kcfAdMarker;
+    const slot = feedSlotOf(card);
+    removeCardCover(slot, "ad");
+    setCardHidden(slot, false);
+  }
+}
+
 /**
  * 按档位同步广告处理。
  *
@@ -146,6 +216,9 @@ export function syncAdCovers(
   pathname: string = location.pathname,
 ): void {
   syncFeedCards(root, mode, color);
+  // 广告角标/计费链接在所有页面都要处理：搜索页的推广卡带投稿链接，
+  // 只靠「没有投稿链接」的规则识别不到。
+  syncAdMarkerCards(root, mode, color);
   if (!isVideoPagePath(pathname)) {
     return;
   }

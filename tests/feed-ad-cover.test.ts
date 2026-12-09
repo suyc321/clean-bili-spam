@@ -212,3 +212,83 @@ describe("推荐流强插卡片", () => {
     expect(feedSlotOf(ad)).toBe(ad);
   });
 });
+
+describe("广告角标与计费链接", () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it("搜索页推广卡带投稿链接，靠广告角标隐藏", () => {
+    const ad = feedCard(
+      "bili-video-card",
+      '<a href="https://www.bilibili.com/video/BV1ad">推广视频</a><span class="bili-video-card__stats--ad">广告</span>',
+    );
+    const normal = feedCard(
+      "bili-video-card",
+      '<a href="https://www.bilibili.com/video/BV1ok">正常视频</a><span class="bili-video-card__stats--play">10万</span>',
+    );
+
+    syncAdCovers(document, "remove", "dark");
+
+    expect(ad.style.display).toBe("none");
+    expect(normal.style.display).toBe("");
+  });
+
+  it("带投稿链接但含 cm 计费链接的卡片也算广告", () => {
+    const ad = feedCard(
+      "bili-video-card",
+      '<a href="https://www.bilibili.com/video/BV1ad">推广视频</a><a href="//cm.bilibili.com/cm/api/fees/pc/sync/v2?p=ad_card">计费</a>',
+    );
+
+    syncAdCovers(document, "remove", "dark");
+    expect(ad.style.display).toBe("none");
+  });
+
+  it("遮挡档给搜索推广卡盖遮罩，关闭档拆掉", () => {
+    const ad = feedCard(
+      "bili-video-card",
+      '<a href="https://www.bilibili.com/video/BV1ad">推广视频</a><span class="bili-video-card__stats--ad">广告</span>',
+    );
+
+    syncAdCovers(document, "cover", "light");
+    expect(
+      ad.querySelector<HTMLElement>('.kcf-card-cover[data-kind="ad"]')?.dataset
+        .color,
+    ).toBe("light");
+
+    syncAdCovers(document, "off", "light");
+    expect(ad.querySelector(".kcf-card-cover")).toBeNull();
+    expect(ad.style.display).toBe("");
+  });
+
+  it("卡片被复用、广告角标消失后恢复显示", () => {
+    const card = feedCard(
+      "bili-video-card",
+      '<a href="https://www.bilibili.com/video/BV1ad">推广视频</a><span class="bili-video-card__stats--ad">广告</span>',
+    );
+
+    syncAdCovers(document, "remove", "dark");
+    expect(card.style.display).toBe("none");
+
+    // B 站复用同一张卡渲染正常投稿。
+    card.innerHTML =
+      '<a href="https://www.bilibili.com/video/BV1ok">正常视频</a>';
+    syncAdCovers(document, "remove", "dark");
+    expect(card.style.display).toBe("");
+  });
+
+  it("仍被「没有投稿链接」命中的强插不会被角标恢复逻辑误放出来", () => {
+    const live = feedCard(
+      "bili-feed-card",
+      '<a href="//live.bilibili.com/1">直播</a><a href="//cm.bilibili.com/track">计费</a>',
+    );
+
+    syncAdCovers(document, "remove", "dark");
+    expect(live.style.display).toBe("none");
+
+    // 计费链接被移除，但卡片仍是没有投稿链接的强插。
+    live.innerHTML = '<a href="//live.bilibili.com/1">直播</a>';
+    syncAdCovers(document, "remove", "dark");
+    expect(live.style.display).toBe("none");
+  });
+});
