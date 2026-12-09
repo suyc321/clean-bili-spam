@@ -51,7 +51,7 @@ describe("设置页夜间模式", () => {
   it("内容区居中，窄屏改成单列", () => {
     const css = readFileSync(resolve("src/options/options.css"), "utf8");
     expect(css).toContain("width: min(1320px, 100%)");
-    expect(css).toContain("width: 240px");
+    expect(css).toContain("width: 360px");
     expect(css).not.toContain("grid-template-columns: 168px");
     expect(css).toContain("grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)");
     expect(css).toContain("@media (max-width: 900px)");

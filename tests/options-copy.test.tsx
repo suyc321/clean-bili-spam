@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/domain/settings";
+import { emptyDayMetrics } from "../src/domain/metrics";
 import type { DashboardState } from "../src/domain/types";
 import { OptionsApp } from "../src/options/OptionsApp";
 
@@ -19,6 +20,12 @@ vi.mock("../src/messaging/protocol", () => ({
       observedAccountCount: 0,
       aiAudit: [],
       blockedAccounts: [],
+      metrics: {
+        todayKey: "2026-12-09",
+        today: emptyDayMetrics(0),
+        recentDays: [],
+        topSuspicious: [],
+      },
     };
     return state;
   }),

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/domain/settings";
+import { emptyDayMetrics } from "../src/domain/metrics";
 import type { DashboardState } from "../src/domain/types";
 import { OptionsApp } from "../src/options/OptionsApp";
 
@@ -26,6 +27,21 @@ vi.mock("../src/messaging/protocol", () => ({
       observedAccountCount: 0,
       aiAudit: [],
       blockedAccounts: [],
+      metrics: {
+        todayKey: "2026-12-09",
+        today: {
+          ...emptyDayMetrics(0),
+          adsHidden: 12,
+          insertionsHidden: 3,
+          prefetchBatches: 4,
+          aiJudged: 2,
+        },
+        recentDays: Array.from({ length: 7 }, (_, index) => ({
+          date: `2026-12-0${index + 3}`,
+          metrics: emptyDayMetrics(0),
+        })),
+        topSuspicious: [],
+      },
     };
     return state;
   }),
@@ -67,7 +83,7 @@ describe("设置页布局", () => {
     const labels = [...container.querySelectorAll("nav button")].map(
       (button) => button.textContent,
     );
-    expect(labels).toEqual(["设置", "名单"]);
+    expect(labels).toEqual(["设置", "名单", "数据"]);
     expect(container.textContent).toContain("显示标签");
     expect(container.textContent).toContain("广告和强插");
     expect(container.textContent).toContain("直接隐藏");
@@ -91,6 +107,25 @@ describe("设置页布局", () => {
     });
     expect(container.textContent).toContain("待处理");
     expect(container.textContent).toContain("导入导出");
+    expect(container.querySelector("#ai")).toBeNull();
+  });
+
+  it("切到数据页看到今日统计、近 7 天与空状态", async () => {
+    await renderOptions();
+    const metricsTab = [...container.querySelectorAll("nav button")].find(
+      (button) => button.textContent === "数据",
+    );
+    await act(async () => {
+      metricsTab?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("今日净化足迹");
+    // 12 条广告 + 3 条强插 = 15。
+    expect(container.textContent).toContain("15");
+    expect(container.textContent).toContain("静默预取");
+    expect(container.textContent).toContain("近 7 天");
+    expect(container.textContent).toContain("今日构成");
+    expect(container.textContent).toContain("Top 可疑账号");
+    expect(container.textContent).toContain("还没有 AI 判定记录");
     expect(container.querySelector("#ai")).toBeNull();
   });
 

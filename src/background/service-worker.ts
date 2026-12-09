@@ -40,6 +40,7 @@ import {
   resetUserData,
   setAccountDisposition,
 } from "../storage/local-state";
+import { clearMetrics, recordMetricCounts } from "../storage/metrics";
 import { clearBlockedAccounts } from "../storage/blocked";
 import { forEachConcurrent } from "./concurrency";
 
@@ -161,6 +162,8 @@ function requestWritesState(request: RuntimeRequest): boolean {
     case "data.reset":
     case "audit.clear":
     case "observations.clear":
+    case "metrics.record":
+    case "metrics.clear":
       return true;
     case "dashboard.get":
     case "export.create":
@@ -236,6 +239,12 @@ async function routeRequest(request: RuntimeRequest): Promise<unknown> {
       return listConfiguredModels(request.payload);
     case "observation.export":
       return { bundle: await buildObservationExport() };
+    case "metrics.record":
+      await recordMetricCounts(request.payload);
+      return { ok: true };
+    case "metrics.clear":
+      await clearMetrics();
+      return buildDashboardState();
     case "data.reset":
       // 用户数据与观察库一起清空，保证「重置插件」的完整性。
       // 拉黑记录单独存在 storage/blocked，不在 local-state 的键集合里。
@@ -243,6 +252,7 @@ async function routeRequest(request: RuntimeRequest): Promise<unknown> {
         resetUserData(),
         clearObservationDatabase(),
         clearBlockedAccounts(),
+        clearMetrics(),
       ]);
       return buildDashboardState();
     case "audit.clear":

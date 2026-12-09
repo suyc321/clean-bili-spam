@@ -17,6 +17,7 @@ import { sendRuntimeRequest } from "../messaging/protocol";
 import { ACCOUNT_INFO_ORIGIN } from "../api/account-card";
 import { EndpointCombo } from "./EndpointCombo";
 import { FormatCombo } from "./FormatCombo";
+import { MetricsPanel } from "./MetricsPanel";
 import { ModelCombo } from "./ModelCombo";
 
 const AUDIT_PAGE_SIZE = 20;
@@ -39,7 +40,9 @@ export function OptionsApp(): React.JSX.Element {
   const [aiOriginGranted, setAiOriginGranted] = useState<boolean>();
   /** cookies 权限是否已授予（拉黑需要读 bili_jct）。 */
   const [cookieGranted, setCookieGranted] = useState<boolean>();
-  const [pane, setPane] = useState<"settings" | "lists">("settings");
+  const [pane, setPane] = useState<"settings" | "lists" | "metrics">(
+    "settings",
+  );
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
   const [auditPage, setAuditPage] = useState(0);
   /** 判定标准折叠块：「插入示例」需要强制展开它，所以父组件持有引用。 */
@@ -308,6 +311,41 @@ export function OptionsApp(): React.JSX.Element {
     }
   }
 
+  /** 重新读取面板状态；只刷新数据页，不覆盖正在编辑的设置草稿。 */
+  async function refreshMetrics(): Promise<void> {
+    setBusy(true);
+    try {
+      const next = await sendRuntimeRequest("dashboard.get", {});
+      setDashboard(next);
+      setNotice("统计已刷新。");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "刷新失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 清空每日统计与预取批次；设置、名单和判定记录都不动。 */
+  async function clearMetrics(): Promise<void> {
+    if (
+      !window.confirm(
+        "确定清空统计数据吗？今天和近 7 天的广告、强插、预取批次计数都会归零，设置和名单不受影响。",
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const next = await sendRuntimeRequest("metrics.clear", {});
+      setDashboard(next);
+      setNotice("统计数据已清空。");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "清空失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   /** 只清空判定日志，不碰结论、设置和名单。 */
   async function clearAuditLog(): Promise<void> {
     if (!window.confirm("确定清空全部判定记录吗？这只删除日志，不影响已有判定和设置。")) {
@@ -472,6 +510,7 @@ export function OptionsApp(): React.JSX.Element {
             [
               ["settings", "设置"],
               ["lists", "名单"],
+              ["metrics", "数据"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -1292,6 +1331,16 @@ export function OptionsApp(): React.JSX.Element {
                   </div>
                 </section>
               </>
+            ) : null}
+
+            {pane === "metrics" ? (
+              <MetricsPanel
+                metrics={dashboard.metrics}
+                pendingCount={dashboard.candidates.length}
+                busy={busy}
+                onRefresh={() => void refreshMetrics()}
+                onClear={() => void clearMetrics()}
+              />
             ) : null}
           </div>
       </div>

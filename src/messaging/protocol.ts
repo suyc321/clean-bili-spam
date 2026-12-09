@@ -71,6 +71,9 @@ const accountObservationSchema: z.ZodType<AccountObservationInput> = z
   })
   .strict();
 
+/** 统计增量：每次上报都是非负整数，上限防止异常输入。 */
+const metricCountSchema = z.number().int().min(0).max(100_000).optional();
+
 /** 设置补丁校验：全部字段可选，仅允许声明的设置项（含 AI 配置）。 */
 const settingsPatchSchema = z
   .object({
@@ -291,6 +294,29 @@ const requestSchema = z.discriminatedUnion("type", [
     .object({
       protocolVersion: z.literal(1),
       requestId: z.string().min(1).max(100),
+      type: z.literal("metrics.record"),
+      payload: z
+        .object({
+          adsHidden: metricCountSchema,
+          insertionsHidden: metricCountSchema,
+          adsCovered: metricCountSchema,
+          prefetchBatches: metricCountSchema,
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      protocolVersion: z.literal(1),
+      requestId: z.string().min(1).max(100),
+      type: z.literal("metrics.clear"),
+      payload: z.object({}).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      protocolVersion: z.literal(1),
+      requestId: z.string().min(1).max(100),
       type: z.literal("data.reset"),
       payload: z.object({}).strict(),
     })
@@ -352,6 +378,21 @@ export interface RequestMap {
   };
   "import.commit": {
     payload: { bundle: unknown };
+    response: DashboardState;
+  };
+  /** 内容脚本上报一批本地净化计数（同一批最多 5 秒合并）。 */
+  "metrics.record": {
+    payload: {
+      adsHidden?: number;
+      insertionsHidden?: number;
+      adsCovered?: number;
+      prefetchBatches?: number;
+    };
+    response: { ok: true };
+  };
+  /** 清空全部本地净化统计。 */
+  "metrics.clear": {
+    payload: Record<string, never>;
     response: DashboardState;
   };
   "data.reset": {

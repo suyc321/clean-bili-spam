@@ -381,6 +381,54 @@ export interface ExtensionSettings {
   logAiExchange: boolean;
 }
 
+/** 某个本地日期的净化计数。所有字段都是非负整数。 */
+export interface DayMetrics {
+  /** 隐藏的商业广告卡片数。 */
+  adsHidden: number;
+  /** 隐藏的官方强插（番剧/直播等）数。 */
+  insertionsHidden: number;
+  /** 遮挡档处理的广告数，与隐藏分开统计。 */
+  adsCovered: number;
+  /** 静默预取的批次数。 */
+  prefetchBatches: number;
+  /** AI 判定成功的次数。 */
+  aiJudged: number;
+  /** AI 判定失败的次数。 */
+  aiFailed: number;
+  /** 最近一次计数写入时间。 */
+  updatedAtMs: number;
+}
+
+/** 一天的数据；date 为本地日期 `YYYY-MM-DD`。 */
+export interface MetricDay {
+  date: string;
+  metrics: DayMetrics;
+}
+
+/** 数据面板展示的 Top 可疑账号。 */
+export interface TopSuspiciousAccount {
+  accountKey: AccountKey;
+  uid: string;
+  displayName?: string;
+  /** 最近一次成功判定的营销号概率（0-100）。 */
+  probability: number;
+  judgedAtMs: number;
+}
+
+/** 统计数据序列：今日与近 7 天。 */
+export interface MetricsSeries {
+  todayKey: string;
+  today: DayMetrics;
+  /** 近 7 天，从早到晚；缺失日期补零。 */
+  recentDays: MetricDay[];
+}
+
+/** 设置页「数据」面板所需的本地统计快照。 */
+export interface MetricsSnapshot extends MetricsSeries {
+  /** 最近 7 天内成功判定过的账号，按概率降序取前几名。 */
+  topSuspicious: TopSuspiciousAccount[];
+}
+
 /** 设置页与数据面板所需的完整本地状态。 */
 export interface DashboardState {
   settings: ExtensionSettings;
@@ -393,6 +441,8 @@ export interface DashboardState {
   aiAudit: AiAuditEntry[];
   /** 拉黑记录（按时间降序），供设置页审计；取消拉黑需在 B 站页面面板操作。 */
   blockedAccounts: BlockedEntry[];
+  /** 本地净化统计（跨页累计，只存计数）。 */
+  metrics: MetricsSnapshot;
 }
 
 /** Popup 展示的单账号摘要（按 AI 概率与触发器排序前的原始形态）。 */

@@ -77,22 +77,41 @@ export function isForcedFeedCard(card: HTMLElement): boolean {
   return hrefs.every((href) => !href.includes("/video/"));
 }
 
+/** 一次广告处理动作，用于数据面板计数。 */
+export type AdActionKind = "ad-hidden" | "insertion-hidden" | "ad-covered";
+export type AdActionCallback = (kind: AdActionKind) => void;
+
 /** 按档位处理单个广告元素：遮挡、隐藏或恢复。 */
 function applyAdMode(
   element: HTMLElement,
   mode: FeedAdMode,
   color: CoverColor,
+  kind: "ad" | "insertion" = "ad",
+  onAction?: AdActionCallback,
 ): void {
   if (mode === "cover") {
+    const alreadyCovered =
+      element.querySelector('.kcf-card-cover[data-kind="ad"]') !== null;
+    const wasHidden = element.dataset.kcfHidden === "true";
     setCardHidden(element, false);
     ensureCardCover(element, {
       kind: "ad",
       color,
       label: "已遮挡广告/强插",
     });
+    if (!alreadyCovered && !wasHidden) {
+      onAction?.("ad-covered");
+    }
   } else if (mode === "remove") {
+    const wasHidden = element.dataset.kcfHidden === "true";
+    const wasCovered =
+      element.querySelector('.kcf-card-cover[data-kind="ad"]') !== null;
     removeCardCover(element, "ad");
     setCardHidden(element, true);
+    // 只在「可见 → 隐藏」时计数；重复扫描、换档不会重复累加。
+    if (!wasHidden && !wasCovered) {
+      onAction?.(kind === "insertion" ? "insertion-hidden" : "ad-hidden");
+    }
   } else {
     removeCardCover(element, "ad");
     setCardHidden(element, false);
@@ -129,6 +148,7 @@ function syncFeedCards(
   root: ParentNode,
   mode: FeedAdMode,
   color: CoverColor,
+  onAction?: AdActionCallback,
 ): void {
   for (const card of collectMatches(root, CARD_SELECTOR)) {
     // 隐藏/遮挡网格槽位而不是卡片内层：首批推荐的 .feed-card 是网格项，
@@ -140,7 +160,11 @@ function syncFeedCards(
       setCardHidden(slot, false);
       continue;
     }
-    applyAdMode(slot, mode, color);
+    // 直播/番剧等官方强插单独计数；普通推广位算广告。
+    const isInsertion =
+      card.matches(".floor-single-card, .bili-live-card") ||
+      card.querySelector(".floor-single-card, .bili-live-card") !== null;
+    applyAdMode(slot, mode, color, isInsertion ? "insertion" : "ad", onAction);
   }
 }
 
@@ -163,6 +187,7 @@ function syncAdMarkerCards(
   root: ParentNode,
   mode: FeedAdMode,
   color: CoverColor,
+  onAction?: AdActionCallback,
 ): void {
   const marked = new Set<HTMLElement>();
   for (const marker of collectMatches(root, AD_MARKER_SELECTOR)) {
@@ -173,7 +198,7 @@ function syncAdMarkerCards(
   }
   for (const card of marked) {
     card.dataset.kcfAdMarker = "true";
-    applyAdMode(feedSlotOf(card), mode, color);
+    applyAdMode(feedSlotOf(card), mode, color, "ad", onAction);
   }
   for (const card of document.querySelectorAll<HTMLElement>(
     '[data-kcf-ad-marker="true"]',
@@ -214,15 +239,16 @@ export function syncAdCovers(
   mode: FeedAdMode,
   color: CoverColor,
   pathname: string = location.pathname,
+  onAction?: AdActionCallback,
 ): void {
-  syncFeedCards(root, mode, color);
+  syncFeedCards(root, mode, color, onAction);
   // 广告角标/计费链接在所有页面都要处理：搜索页的推广卡带投稿链接，
   // 只靠「没有投稿链接」的规则识别不到。
-  syncAdMarkerCards(root, mode, color);
+  syncAdMarkerCards(root, mode, color, onAction);
   if (!isVideoPagePath(pathname)) {
     return;
   }
   for (const ad of collectMatches(root, VIDEO_AD_SELECTOR)) {
-    applyAdMode(ad, mode, color);
+    applyAdMode(ad, mode, color, "ad", onAction);
   }
 }

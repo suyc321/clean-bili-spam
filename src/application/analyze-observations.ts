@@ -31,6 +31,7 @@ import {
   listAiModels,
 } from "../ai/review-client";
 import {
+  AI_REVIEW_TTL_MS,
   addAiAuditEntry,
   buildObservationExport,
   countObservedAccounts,
@@ -50,6 +51,8 @@ import {
   getSettings,
   getWhitelist,
 } from "../storage/local-state";
+import { getMetricsSeries, recordAiMetric } from "../storage/metrics";
+import { topSuspiciousAccounts } from "../domain/metrics";
 
 // 过期清理需要遍历整个观察库，Service Worker 每次唤醒最多执行一次。
 const PRUNE_INTERVAL_MS = 60 * 60 * 1_000;
@@ -361,6 +364,8 @@ export async function reviewAccountWithAi(
         model: aiReview.model,
         effectiveEndpointOrigin: safeOrigin(settings.aiEndpoint),
       });
+      // 统计数据失败不能影响判定本身：只影响面板数字。
+      await recordAiMetric(true).catch(() => undefined);
     });
   } catch (error) {
     // 失败审计同样只锁写入这一小段；审计失败不能覆盖原始错误。
@@ -371,6 +376,7 @@ export async function reviewAccountWithAi(
         errorMessage:
           error instanceof Error ? error.message.slice(0, 200) : "未知错误",
       }).catch(() => undefined);
+      await recordAiMetric(false).catch(() => undefined);
     }).catch(() => undefined);
     throw error;
   }
@@ -461,19 +467,28 @@ export async function reviewAccountsWithAi(
 
 /**
  * 组装设置页/数据面板所需的完整本地状态。
- * @returns 设置、三份名单、累计观察账号数与 AI 审计
+ * @returns 设置、三份名单、累计观察账号数、AI 审计与本地净化统计
  */
 export async function buildDashboardState(): Promise<DashboardState> {
-  const [settings, whitelist, ignored, candidates, observedAccountCount, aiAudit, blockedAccounts] =
-    await Promise.all([
-      getSettings(),
-      getWhitelist(),
-      getIgnored(),
-      getCandidates(),
-      countObservedAccounts(),
-      getAiAudit(),
-      getBlockedAccounts(),
-    ]);
+  const [
+    settings,
+    whitelist,
+    ignored,
+    candidates,
+    observedAccountCount,
+    aiAudit,
+    blockedAccounts,
+    metricsSeries,
+  ] = await Promise.all([
+    getSettings(),
+    getWhitelist(),
+    getIgnored(),
+    getCandidates(),
+    countObservedAccounts(),
+    getAiAudit(),
+    getBlockedAccounts(),
+    getMetricsSeries(),
+  ]);
   return {
     settings,
     // 昵称回填：白名单/待处理一直有存，忽略名单是后来才补的（旧条目没有），
@@ -484,6 +499,14 @@ export async function buildDashboardState(): Promise<DashboardState> {
     observedAccountCount,
     aiAudit,
     blockedAccounts,
+    metrics: {
+      ...metricsSeries,
+      topSuspicious: topSuspiciousAccounts(
+        aiAudit,
+        Date.now(),
+        AI_REVIEW_TTL_MS,
+      ),
+    },
   };
 }
 

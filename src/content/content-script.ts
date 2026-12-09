@@ -46,7 +46,11 @@ import {
 } from "./card-enrichment";
 import { ensureCardCover, removeCardCover } from "./card-cover";
 import { waitForDocumentElement } from "./document-ready";
-import { AD_COVER_SELECTOR, syncAdCovers } from "./feed-ad-cover";
+import {
+  AD_COVER_SELECTOR,
+  syncAdCovers,
+  type AdActionKind,
+} from "./feed-ad-cover";
 import {
   AUTO_FILL_IN_FLIGHT_MS,
   feedTailState,
@@ -99,6 +103,16 @@ let lastAutoFillAtMs = Number.NEGATIVE_INFINITY;
 let ignoreScrollUntilMs = 0;
 /** 用户滚动后的补位尝试定时器。 */
 let autoFillTimer: number | undefined;
+
+/** 待上报的本地净化统计；5 秒合并一次，页面隐藏时立即 flush。 */
+const pendingMetrics = {
+  adsHidden: 0,
+  insertionsHidden: 0,
+  adsCovered: 0,
+  prefetchBatches: 0,
+};
+let metricsFlushTimer: number | undefined;
+let metricsFlushRunning = false;
 /** 最近一次扫描的页面摘要，供 Popup 查询。 */
 let summary: PageSummary = {
   pageKind: "home",
@@ -135,6 +149,15 @@ async function initialize(): Promise<void> {
   registerContentMessages();
   observeSettingsChanges();
   window.addEventListener("scroll", handlePageScroll, { passive: true });
+  // 页面隐藏/关闭前把还没上报的统计发出去，减少数字丢失。
+  window.addEventListener("pagehide", () => {
+    void flushMetrics();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      void flushMetrics();
+    }
+  });
   try {
     // 设置只从本地读：dashboard.get 会顺带读判定日志、观察库统计和三份名单，
     // 内容脚本只用得到设置与拉黑 key，没必要每次页面加载都付这份开销。
@@ -150,7 +173,7 @@ async function initialize(): Promise<void> {
   }
   settingsLoaded = true;
   coverReady = true;
-  syncAdCovers(document, settings.feedAdMode, settings.coverColor);
+  syncAds(document);
   // 同步本地拉黑记录，让面板按钮显示「取消拉黑」状态。
   try {
     refreshBlockedAccounts(
@@ -160,7 +183,7 @@ async function initialize(): Promise<void> {
     console.warn("[B站内容净化助手] 无法读取拉黑记录。", error);
   }
 
-  syncAdCovers(document, settings.feedAdMode, settings.coverColor);
+  syncAds(document);
   await scanAndRender(true);
 }
 
@@ -181,7 +204,7 @@ function refreshAdCoverFrom(node: Node): void {
       return;
     }
     seen.add(card);
-    syncAdCovers(card, settings.feedAdMode, settings.coverColor);
+    syncAds(card);
   };
   refresh(node);
   refresh(node.closest(AD_COVER_SELECTOR));
@@ -290,7 +313,7 @@ function observeSettingsChanges(): void {
         : {},
     );
     coverReady = true;
-    syncAdCovers(document, settings.feedAdMode, settings.coverColor);
+    syncAds(document);
     syncSkeletonHideStyle();
     // 关掉自动补位或改了预取批数时清空补位状态：按新设置重新计算缓冲。
     if (
@@ -312,6 +335,78 @@ function resetAutoFillState(): void {
   autoFillInFlight = undefined;
   emptyAutoFillStreak = 0;
   autoFillExhausted = false;
+}
+
+/** 按当前设置同步广告处理，并把处理动作计入本地统计。 */
+function syncAds(root: ParentNode): void {
+  syncAdCovers(
+    root,
+    settings.feedAdMode,
+    settings.coverColor,
+    location.pathname,
+    reportAdAction,
+  );
+}
+
+/** 广告处理回调：只有真正发生状态变化时才会被调用。 */
+function reportAdAction(kind: AdActionKind): void {
+  if (kind === "ad-hidden") {
+    pendingMetrics.adsHidden += 1;
+  } else if (kind === "insertion-hidden") {
+    pendingMetrics.insertionsHidden += 1;
+  } else {
+    pendingMetrics.adsCovered += 1;
+  }
+  scheduleMetricsFlush();
+}
+
+function pendingMetricTotal(): number {
+  return (
+    pendingMetrics.adsHidden +
+    pendingMetrics.insertionsHidden +
+    pendingMetrics.adsCovered +
+    pendingMetrics.prefetchBatches
+  );
+}
+
+function scheduleMetricsFlush(): void {
+  if (metricsFlushTimer !== undefined) {
+    return;
+  }
+  metricsFlushTimer = window.setTimeout(() => {
+    metricsFlushTimer = undefined;
+    void flushMetrics();
+  }, 5_000);
+}
+
+/**
+ * 把本地计数合并上报给 Service Worker。
+ *
+ * 先扣减再发送，失败时加回去；发送期间新产生的计数不会被误清。
+ */
+async function flushMetrics(): Promise<void> {
+  if (metricsFlushRunning || pendingMetricTotal() === 0) {
+    return;
+  }
+  const sent = { ...pendingMetrics };
+  metricsFlushRunning = true;
+  pendingMetrics.adsHidden -= sent.adsHidden;
+  pendingMetrics.insertionsHidden -= sent.insertionsHidden;
+  pendingMetrics.adsCovered -= sent.adsCovered;
+  pendingMetrics.prefetchBatches -= sent.prefetchBatches;
+  try {
+    await sendRuntimeRequest("metrics.record", sent);
+  } catch {
+    pendingMetrics.adsHidden += sent.adsHidden;
+    pendingMetrics.insertionsHidden += sent.insertionsHidden;
+    pendingMetrics.adsCovered += sent.adsCovered;
+    pendingMetrics.prefetchBatches += sent.prefetchBatches;
+  } finally {
+    metricsFlushRunning = false;
+  }
+  if (pendingMetricTotal() > 0) {
+    scheduleMetricsFlush();
+  }
 }
 
 /** 隐藏首页纯骨架占位用的样式节点 id。 */
@@ -452,6 +547,8 @@ function maybeAutoFillFeed(): void {
   }
   consecutiveAutoFills += 1;
   initialAutoFills = Math.min(initialAutoFills + 1, settings.autoFillBatches);
+  pendingMetrics.prefetchBatches += 1;
+  scheduleMetricsFlush();
   // 这一次补位已经消费掉用户的滚动手势；下一次要么再滚，要么等兜底。
   userScrolledSinceLastFill = false;
   autoFillInFlight = { atMs: now, cardCount };
@@ -673,7 +770,7 @@ async function scanAndRender(force: boolean): Promise<void> {
     // 长列表会移除/复用卡片：先清掉脱离文档的登记，避免 Map 只增不减。
     pruneDetachedCards();
     // 盖广告不依赖本轮的名片补全、入库和 AI。先盖，再做那些事。
-    syncAdCovers(document, settings.feedAdMode, settings.coverColor);
+    syncAds(document);
     // SPA 路由变化后清空缓存：旧页面的分析结果对新区不再可靠。
     if (location.href !== previousUrl) {
       previousUrl = location.href;
@@ -696,7 +793,7 @@ async function scanAndRender(force: boolean): Promise<void> {
     // 广告遮罩仍要按当前开关对齐：设置变更若撞上正在进行的扫描，
     // 补扫可能走到这里，不能把刚打开的遮挡漏掉。
     if (!force && pendingCards.size === 0) {
-      syncAdCovers(document, settings.feedAdMode, settings.coverColor);
+      syncAds(document);
       return;
     }
     const candidates =
@@ -775,7 +872,7 @@ async function scanAndRender(force: boolean): Promise<void> {
       renderRegisteredCards();
     }
 
-    syncAdCovers(document, settings.feedAdMode, settings.coverColor);
+    syncAds(document);
 
     lastScanResult = result;
     summary = buildPageSummary(result, renderedCards, analyses);
