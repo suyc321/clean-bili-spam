@@ -47,6 +47,12 @@ import {
 import { ensureCardCover, removeCardCover } from "./card-cover";
 import { waitForDocumentElement } from "./document-ready";
 import { AD_COVER_SELECTOR, syncAdCovers } from "./feed-ad-cover";
+import {
+  AUTO_FILL_IN_FLIGHT_MS,
+  feedTailState,
+  runSilentFeedLoad,
+  shouldAutoFill,
+} from "./feed-autofill";
 import { summarizePageCards } from "./page-stats";
 
 /** 最近一次扫描结果，AI 判定写回后用来重算弹出页摘要。 */
@@ -75,6 +81,24 @@ let settings: ExtensionSettings = DEFAULT_SETTINGS;
 let settingsLoaded = false;
 /** 本地设置读到之前不盖，避免把用户关掉的遮罩先闪一下。 */
 let coverReady = false;
+/** 本次用户滚动周期内已经自动补了几批；用户滚动后清零。 */
+let consecutiveAutoFills = 0;
+/** 首屏已经自动补了几批；达到上限后必须等用户真实滚动。 */
+let initialAutoFills = 0;
+/** 上一次补位之后是否出现过真实滚动。 */
+let userScrolledSinceLastFill = false;
+/** 正在等待的补位：触发时间与当时的卡片数，用来判断这批是否到货。 */
+let autoFillInFlight: { atMs: number; cardCount: number } | undefined;
+/** 连续几次触发都没长出新卡片；达到上限说明本页没有更多内容。 */
+let emptyAutoFillStreak = 0;
+/** 本页已确认没有更多内容，停止补位，等路由变化后重置。 */
+let autoFillExhausted = false;
+/** 最近一次自动补位的时间戳；从未补位时为负无穷。 */
+let lastAutoFillAtMs = Number.NEGATIVE_INFINITY;
+/** 忽略我们自己 1px 往返造成的滚动，避免把它当成用户滚动。 */
+let ignoreScrollUntilMs = 0;
+/** 用户滚动后的补位尝试定时器。 */
+let autoFillTimer: number | undefined;
 /** 最近一次扫描的页面摘要，供 Popup 查询。 */
 let summary: PageSummary = {
   pageKind: "home",
@@ -110,6 +134,7 @@ async function initialize(): Promise<void> {
   observePageChanges();
   registerContentMessages();
   observeSettingsChanges();
+  window.addEventListener("scroll", handlePageScroll, { passive: true });
   try {
     // 设置只从本地读：dashboard.get 会顺带读判定日志、观察库统计和三份名单，
     // 内容脚本只用得到设置与拉黑 key，没必要每次页面加载都付这份开销。
@@ -258,6 +283,7 @@ function observeSettingsChanges(): void {
       return;
     }
     const next = changes[SETTINGS_STORAGE_KEY].newValue;
+    const previousAutoFillBatches = settings.autoFillBatches;
     settings = normalizeSettings(
       typeof next === "object" && next !== null
         ? (next as Partial<ExtensionSettings>)
@@ -265,9 +291,177 @@ function observeSettingsChanges(): void {
     );
     coverReady = true;
     syncAdCovers(document, settings.feedAdMode, settings.coverColor);
+    syncSkeletonHideStyle();
+    // 关掉自动补位或改了预取批数时清空补位状态：按新设置重新计算缓冲。
+    if (
+      !settings.autoFillFeed ||
+      settings.autoFillBatches !== previousAutoFillBatches
+    ) {
+      resetAutoFillState();
+    }
     pendingSettingsRefresh = true;
     void scanAndRender(true);
   });
+}
+
+/** 清空自动补位的所有状态；换页、关闭设置时调用。 */
+function resetAutoFillState(): void {
+  consecutiveAutoFills = 0;
+  initialAutoFills = 0;
+  userScrolledSinceLastFill = false;
+  autoFillInFlight = undefined;
+  emptyAutoFillStreak = 0;
+  autoFillExhausted = false;
+}
+
+/** 隐藏首页纯骨架占位用的样式节点 id。 */
+const SKELETON_HIDE_STYLE_ID = "kcf-auto-fill-hide-skeleton";
+
+/**
+ * 只藏「还没有投稿链接的纯骨架卡」，用 visibility 而不是 display：
+ * 占位高度保留，B 站的锚点和布局都不动，只是不再画出灰白块。
+ * 卡片一旦填上投稿链接，:not(:has(...)) 失效，会自动恢复显示。
+ */
+const SKELETON_HIDE_CSS = `
+.container > .bili-video-card:has(.bili-video-card__skeleton):not(:has(a[href*="/video/BV"])),
+.container > .bili-feed-card:has(.bili-video-card__skeleton):not(:has(a[href*="/video/BV"])),
+.container > .feed-card:has(.bili-video-card__skeleton):not(:has(a[href*="/video/BV"])) {
+  visibility: hidden !important;
+}
+`;
+
+/**
+ * 按当前设置和页面同步骨架隐藏样式。
+ *
+ * 只在首页、「直接隐藏」档、开启自动补位时生效；其他情况移除样式，
+ * 不影响 B 站原本的加载占位。
+ */
+function syncSkeletonHideStyle(): void {
+  const shouldHide =
+    settings.autoFillFeed &&
+    settings.feedAdMode === "remove" &&
+    summary.pageKind === "home";
+  const existing = document.getElementById(SKELETON_HIDE_STYLE_ID);
+  if (!shouldHide) {
+    existing?.remove();
+    return;
+  }
+  if (existing !== null) {
+    return;
+  }
+  const style = document.createElement("style");
+  style.id = SKELETON_HIDE_STYLE_ID;
+  style.textContent = SKELETON_HIDE_CSS;
+  document.documentElement.append(style);
+}
+
+/**
+ * 用户滚动：解锁下一次预取，并在滚动稍停后尝试一次。
+ * 我们静默补位时的 +1/-1px 滚动也会触发 scroll，用 ignoreScrollUntilMs
+ * 过滤掉，避免它被当成用户滚动。
+ */
+function handlePageScroll(): void {
+  if (Date.now() < ignoreScrollUntilMs) {
+    return;
+  }
+  userScrolledSinceLastFill = true;
+  consecutiveAutoFills = 0;
+  if (autoFillTimer !== undefined) {
+    window.clearTimeout(autoFillTimer);
+  }
+  autoFillTimer = window.setTimeout(() => {
+    autoFillTimer = undefined;
+    maybeAutoFillFeed();
+  }, 200);
+}
+
+/**
+ * 首页隐藏广告后，静默预取下一批。
+ *
+ * 不滚动页面：把加载锚点临时 transform 进视口，做一次 +1/-1px 的真实滚动
+ * 就还原，页面净位移为 0。判定看锚点到视口底部的剩余距离：不足「预取批数
+ * × 0.85」屏就提前补。首屏最多连补到用户设置的批数，之后要等用户再次滚动，
+ * 或缓冲低到半屏以内兜底。
+ *
+ * 用卡片数判断上一批是否到货：在途期间不再触发，避免同一次请求发两遍；
+ * 连续两次超时没到货，就认为本页没有更多内容，停止补位。
+ */
+function maybeAutoFillFeed(): void {
+  if (!settings.autoFillFeed || autoFillExhausted) {
+    return;
+  }
+  // 只要求已经拿到过扫描结果：增量扫描的健康度只反映本轮候选子集，
+  // 不能拿来判断整页是否受支持，否则新一批卡片解析稍慢就会停掉预取。
+  if (lastScanResult === undefined) {
+    return;
+  }
+  const now = Date.now();
+  // 用整页登记表计数，而不是本轮扫描结果：滚动后的扫描可能是增量的，
+  // result.cards 只含新增候选，拿来判断「上一批是否到货」会误判。
+  const cardCount = renderedCards.size;
+  if (autoFillInFlight !== undefined) {
+    if (cardCount > autoFillInFlight.cardCount) {
+      // 上一批到货，解锁后继续判断是否还要再补一批。
+      autoFillInFlight = undefined;
+      emptyAutoFillStreak = 0;
+    } else if (now - autoFillInFlight.atMs < AUTO_FILL_IN_FLIGHT_MS) {
+      return;
+    } else {
+      autoFillInFlight = undefined;
+      emptyAutoFillStreak += 1;
+      if (emptyAutoFillStreak >= 3) {
+        autoFillExhausted = true;
+        return;
+      }
+    }
+  }
+
+  const tail = feedTailState(document, window.innerHeight);
+  if (tail === undefined) {
+    return;
+  }
+  if (
+    !shouldAutoFill({
+      enabled: true,
+      mode: settings.feedAdMode,
+      isHome: lastScanResult.pageKind === "home",
+      remainingPx: tail.remainingPx,
+      viewportHeight: window.innerHeight,
+      prefetchBatches: settings.autoFillBatches,
+      initialFills: initialAutoFills,
+      userScrolledSinceLastFill,
+      consecutiveAutoFills,
+      nowMs: now,
+      lastAutoFillAtMs,
+    })
+  ) {
+    return;
+  }
+
+  // 先记冷却时间：即使这次找不到锚点，也不要每一轮扫描都重试。
+  lastAutoFillAtMs = now;
+  ignoreScrollUntilMs = now + 800;
+  const triggered = runSilentFeedLoad(
+    document,
+    window.innerHeight,
+    (options) => window.scrollBy(options),
+    (callback, delayMs) => window.setTimeout(callback, delayMs),
+  );
+  if (!triggered) {
+    return;
+  }
+  consecutiveAutoFills += 1;
+  initialAutoFills = Math.min(initialAutoFills + 1, settings.autoFillBatches);
+  // 这一次补位已经消费掉用户的滚动手势；下一次要么再滚，要么等兜底。
+  userScrolledSinceLastFill = false;
+  autoFillInFlight = { atMs: now, cardCount };
+  // 页面若长时间没有新节点，扫描不会自己再来一次；挂个超时兜底，
+  // 到点仍未到货就按失败处理，允许重试或确认本页已到底。
+  window.setTimeout(() => {
+    if (autoFillInFlight !== undefined) {
+      maybeAutoFillFeed();
+    }
+  }, AUTO_FILL_IN_FLIGHT_MS + 50);
 }
 
 /** 注册供 Popup 调用的页面级消息（查摘要、强制重扫）。 */
@@ -489,6 +683,8 @@ async function scanAndRender(force: boolean): Promise<void> {
       renderedCards.clear();
       autoReviewQueue.length = 0;
       autoReviewQueued.clear();
+      // 换页后旧的滚动态不再适用；新页面从零开始计算补位额度。
+      resetAutoFillState();
       force = true;
     }
 
@@ -583,10 +779,15 @@ async function scanAndRender(force: boolean): Promise<void> {
 
     lastScanResult = result;
     summary = buildPageSummary(result, renderedCards, analyses);
+    // 页面类型可能在 SPA 路由里变化，每次扫描后对齐骨架隐藏样式。
+    syncSkeletonHideStyle();
     // 能解析出身份的卡片就是有效观察，不再受单轮候选健康度牵连。
     if (settings.aiEnabled && freshCards.length > 0) {
       enqueueAutoReviews(freshCards.map((card) => card.accountKey));
     }
+    // 新一批卡片/骨架排渲染完后，如果底部还有骨架占位，这里静默补一次加载：
+    // 初次进入页面和滚动加载都走这条路径，补满当前屏。
+    maybeAutoFillFeed();
     publishSummary();
   } finally {
     scanRunning = false;

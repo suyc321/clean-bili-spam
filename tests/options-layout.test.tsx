@@ -71,6 +71,9 @@ describe("设置页布局", () => {
     expect(container.textContent).toContain("显示标签");
     expect(container.textContent).toContain("广告和强插");
     expect(container.textContent).toContain("直接隐藏");
+    expect(container.textContent).toContain("自动补位");
+    expect(container.textContent).toContain("预取批数");
+    expect(container.textContent).toContain("3 批");
     expect(container.textContent).toContain("遮罩颜色");
     expect(container.querySelector("#ai")).not.toBeNull();
     expect(container.textContent).toContain("拉黑授权");

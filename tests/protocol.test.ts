@@ -121,7 +121,13 @@ describe("运行时消息协议", () => {
         protocolVersion: 1,
         requestId: "request-6",
         type: "settings.patch",
-        payload: { patch: { showOnboarding: false } },
+        payload: {
+          patch: {
+            showOnboarding: false,
+            autoFillFeed: false,
+            autoFillBatches: 2,
+          },
+        },
       }).type,
     ).toBe("settings.patch");
 

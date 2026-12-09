@@ -12,6 +12,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   automaticallyDimHighRisk: false, // 弱化默认关闭：只影响 AI 概率 ≥80 的展示
   feedAdMode: "remove", // 广告和强插默认直接隐藏：推广位不占用页面位置
   coverColor: "dark", // 遮罩默认纯黑，与早期广告遮挡一致
+  autoFillFeed: true, // 隐藏广告后默认静默预取，尽量避免露出加载占位
+  autoFillBatches: 3, // 默认提前预取三批，约覆盖三屏滚动
   retentionDays: 90,
   maxVideosPerAccount: 20,
   showOnboarding: true,
@@ -25,6 +27,10 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   enrichAccountInfo: false, // 只读公开名片：新增网络行为，默认关闭
   logAiExchange: false, // 后台控制台打印完整请求与响应：含用户数据，默认关闭，排查问题时再开
 };
+
+/** 自动补位可选的预取批数范围。 */
+export const MIN_AUTO_FILL_BATCHES = 1;
+export const MAX_AUTO_FILL_BATCHES = 4;
 
 /** 判定口径的长度上限，避免把单次判定的上下文撑得过长。 */
 export const MAX_JUDGMENT_CRITERIA_LENGTH = 2_000;
@@ -94,6 +100,12 @@ export function normalizeSettings(
       DEFAULT_SETTINGS.automaticallyDimHighRisk,
     feedAdMode: normalizeFeedAdMode(input.feedAdMode, input.coverFeedAds),
     coverColor: normalizeCoverColor(input.coverColor),
+    autoFillFeed: input.autoFillFeed ?? DEFAULT_SETTINGS.autoFillFeed,
+    autoFillBatches: clampInteger(
+      input.autoFillBatches ?? DEFAULT_SETTINGS.autoFillBatches,
+      MIN_AUTO_FILL_BATCHES,
+      MAX_AUTO_FILL_BATCHES,
+    ),
     retentionDays: clampInteger(
       input.retentionDays ?? DEFAULT_SETTINGS.retentionDays,
       7,

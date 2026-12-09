@@ -91,6 +91,8 @@ const settingsSchema = z
     automaticallyDimHighRisk: z.boolean().optional(),
     feedAdMode: z.enum(["off", "cover", "remove"]).optional(),
     coverColor: z.enum(["dark", "light", "gray"]).optional(),
+    autoFillFeed: z.boolean().optional(),
+    autoFillBatches: z.number().optional(),
     // 旧版本布尔开关：仅用于向 feedAdMode 迁移，见 normalizeSettings。
     coverFeedAds: z.boolean().optional(),
     retentionDays: z.number().optional(),

@@ -5,7 +5,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DEFAULT_JUDGMENT_CRITERIA,
+  MAX_AUTO_FILL_BATCHES,
   MAX_JUDGMENT_CRITERIA_LENGTH,
+  MIN_AUTO_FILL_BATCHES,
 } from "../domain/settings";
 import type {
   DashboardState,
@@ -573,6 +575,52 @@ export function OptionsApp(): React.JSX.Element {
                             }
                           >
                             {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="setting-row">
+                      <div className="setting-copy">
+                        <h2>自动补位</h2>
+                        <p>
+                          直接隐藏广告后，插件会在后台按下面的预取批数提前加载内容；纯加载占位（灰色骨架）会自动隐藏，页面不会自己滚动。仅在「直接隐藏」档生效，默认开启。
+                        </p>
+                      </div>
+                      <Toggle
+                        checked={draft.autoFillFeed}
+                        label="自动补位"
+                        onChange={(checked) =>
+                          setDraft({ ...draft, autoFillFeed: checked })
+                        }
+                      />
+                    </div>
+                    <div className="setting-row">
+                      <div className="setting-copy">
+                        <h2>预取批数</h2>
+                        <p>
+                          提前加载几批内容。批数越多越不容易看到加载占位，也会多请求一些；默认三批。
+                        </p>
+                      </div>
+                      <div className="seg" role="group" aria-label="预取批数">
+                        {Array.from(
+                          {
+                            length:
+                              MAX_AUTO_FILL_BATCHES -
+                              MIN_AUTO_FILL_BATCHES +
+                              1,
+                          },
+                          (_, index) => MIN_AUTO_FILL_BATCHES + index,
+                        ).map((batches) => (
+                          <button
+                            key={batches}
+                            type="button"
+                            aria-pressed={draft.autoFillBatches === batches}
+                            disabled={!draft.autoFillFeed}
+                            onClick={() =>
+                              setDraft({ ...draft, autoFillBatches: batches })
+                            }
+                          >
+                            {batches} 批
                           </button>
                         ))}
                       </div>

@@ -78,6 +78,8 @@ const settingsPatchSchema = z
     automaticallyDimHighRisk: z.boolean().optional(),
     feedAdMode: z.enum(["off", "cover", "remove"]).optional(),
     coverColor: z.enum(["dark", "light", "gray"]).optional(),
+    autoFillFeed: z.boolean().optional(),
+    autoFillBatches: z.number().optional(),
     retentionDays: z.number().optional(),
     maxVideosPerAccount: z.number().optional(),
     showOnboarding: z.boolean().optional(),

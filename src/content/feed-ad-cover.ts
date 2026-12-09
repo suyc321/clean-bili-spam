@@ -19,6 +19,11 @@
  * 「直接隐藏」等价于广告拦截器的元素隐藏规则：节点保留（display: none），
  * 切回其他档位时恢复。首页 feed 是 CSS Grid，视频页广告隐藏后父容器会
  * 自动塌陷，不会留下明显空洞。
+ *
+ * 首页首批推荐的网格项是外层 `.feed-card`（里面才是 `.bili-feed-card`），
+ * 因此隐藏/遮挡统一落在 feedSlotOf 解析出的槽位上，否则外层会继续占一格，
+ * 后续卡片无法回流。滚动加载后的批次直接以 `.bili-feed-card` 为网格项，
+ * 槽位解析会回退到元素本身。
  */
 import type { CoverColor, FeedAdMode } from "../domain/types";
 import { ensureCardCover, removeCardCover, setCardHidden } from "./card-cover";
@@ -80,6 +85,18 @@ function applyAdMode(
   }
 }
 
+/**
+ * 广告卡所在的网格槽位。
+ *
+ * B 站首页首批推荐的结构是 `.feed-card > .bili-feed-card`：
+ * `.feed-card` 才是 CSS Grid 的直接子项，只隐藏内层会让外层继续占着一格，
+ * 后续卡片不会回流，留下真正的空位。滚动加载后的批次直接是 `.bili-feed-card`，
+ * `closest` 返回 null，仍然按元素本身处理。
+ */
+export function feedSlotOf(element: HTMLElement): HTMLElement {
+  return element.closest<HTMLElement>(".feed-card") ?? element;
+}
+
 /** 收集 root 自身及后代中匹配选择器的元素。 */
 function collectMatches(
   root: ParentNode,
@@ -100,11 +117,16 @@ function syncFeedCards(
   color: CoverColor,
 ): void {
   for (const card of collectMatches(root, CARD_SELECTOR)) {
+    // 隐藏/遮挡网格槽位而不是卡片内层：首批推荐的 .feed-card 是网格项，
+    // 只隐藏内层会留下一个占位但不显示内容的空槽。
+    const slot = feedSlotOf(card);
     if (!isForcedFeedCard(card)) {
-      removeCardCover(card, "ad");
+      // 槽位可能被 B 站复用：之前隐藏过，现在装的是正常投稿，要恢复显示。
+      removeCardCover(slot, "ad");
+      setCardHidden(slot, false);
       continue;
     }
-    applyAdMode(card, mode, color);
+    applyAdMode(slot, mode, color);
   }
 }
 

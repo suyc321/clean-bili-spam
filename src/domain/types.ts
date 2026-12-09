@@ -318,6 +318,17 @@ export interface ExtensionSettings {
    * 广告遮挡与高风险弱化共用同一套遮罩，颜色也同源。
    */
   coverColor: CoverColor;
+  /**
+   * 首页「直接隐藏」广告后，是否在后台静默预取后面的批次，
+   * 让底部的加载占位尽量不进入视口（默认开启）。
+   *
+   * 只在 feedAdMode === "remove"、页面是首页时生效。触发不会滚动页面：
+   * 只临时挪动空的加载锚点，并做一次净位移为 0 的 ±1px 滚动。
+   * 开启时纯骨架占位也会隐藏，避免加载中途露出灰块。
+   */
+  autoFillFeed: boolean;
+  /** 自动补位提前预取几批（1-4，默认 3）。 */
+  autoFillBatches: number;
   /** 本地观察数据的保留天数（7-365）。 */
   retentionDays: number;
   /** 每个账号最多保留的投稿观察条数（5-50）。 */

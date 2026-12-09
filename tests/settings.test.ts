@@ -33,6 +33,7 @@ describe("设置归一化", () => {
     expect(normalized.showBadges).toBe(false);
     expect(normalized.feedAdMode).toBe("remove");
     expect(normalized.coverColor).toBe("dark");
+    expect(normalized.autoFillFeed).toBe(true);
     expect(normalized.logAiExchange).toBe(false);
   });
 
@@ -40,6 +41,19 @@ describe("设置归一化", () => {
     expect(normalizeSettings({ logAiExchange: true }).logAiExchange).toBe(
       true,
     );
+  });
+
+  it("自动补位默认开启，显式关闭后保留", () => {
+    expect(normalizeSettings({}).autoFillFeed).toBe(true);
+    expect(normalizeSettings({ autoFillFeed: false }).autoFillFeed).toBe(false);
+  });
+
+  it("预取批数默认三批，越界按整数裁剪", () => {
+    expect(normalizeSettings({}).autoFillBatches).toBe(3);
+    expect(normalizeSettings({ autoFillBatches: 2 }).autoFillBatches).toBe(2);
+    expect(normalizeSettings({ autoFillBatches: 0 }).autoFillBatches).toBe(1);
+    expect(normalizeSettings({ autoFillBatches: 9 }).autoFillBatches).toBe(4);
+    expect(normalizeSettings({ autoFillBatches: 2.6 }).autoFillBatches).toBe(3);
   });
 
   it("广告处理三档与遮罩颜色保留显式选择", () => {

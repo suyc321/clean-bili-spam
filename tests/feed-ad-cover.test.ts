@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  feedSlotOf,
   isForcedFeedCard,
   syncAdCovers,
 } from "../src/content/feed-ad-cover";
@@ -154,5 +155,60 @@ describe("推荐流强插卡片", () => {
     );
     syncAdCovers(ad, "cover", "dark");
     expect(ad.querySelector(".kcf-card-cover")).not.toBeNull();
+  });
+
+  it("首批推荐隐藏 .feed-card 网格槽位，而不是只隐藏内层卡片", () => {
+    const slot = document.createElement("div");
+    slot.className = "feed-card";
+    slot.innerHTML =
+      '<div class="bili-feed-card"><a href="https://cm.bilibili.com/cm/api/fees/pc/sync/v2?p=ad_card">广告</a></div>';
+    document.body.append(slot);
+    const inner = slot.querySelector<HTMLElement>(".bili-feed-card")!;
+    expect(feedSlotOf(inner)).toBe(slot);
+
+    syncAdCovers(document, "remove", "dark");
+
+    // 槽位才是网格项；隐藏它后续卡片才会回流，内层不需要重复隐藏。
+    expect(slot.style.display).toBe("none");
+    expect(inner.style.display).toBe("");
+  });
+
+  it("槽位被复用时能恢复显示，不会把正常投稿永久藏掉", () => {
+    const slot = document.createElement("div");
+    slot.className = "feed-card";
+    slot.innerHTML =
+      '<div class="bili-feed-card"><a href="https://cm.bilibili.com/cm/api/fees/pc/sync/v2?p=ad_card">广告</a></div>';
+    document.body.append(slot);
+
+    syncAdCovers(document, "remove", "dark");
+    expect(slot.style.display).toBe("none");
+
+    // B 站复用同一个槽位渲染正常投稿。
+    slot.innerHTML =
+      '<div class="bili-feed-card"><a href="https://www.bilibili.com/video/BV1xx411c7mD">视频</a></div>';
+    syncAdCovers(document, "remove", "dark");
+    expect(slot.style.display).toBe("");
+  });
+
+  it("遮挡档把遮罩挂在整个 .feed-card 槽位上", () => {
+    const slot = document.createElement("div");
+    slot.className = "feed-card";
+    slot.innerHTML =
+      '<div class="bili-feed-card"><a href="https://cm.bilibili.com/cm/api/fees/pc/sync/v2?p=ad_card">广告</a></div>';
+    document.body.append(slot);
+    const inner = slot.querySelector<HTMLElement>(".bili-feed-card")!;
+
+    syncAdCovers(document, "cover", "dark");
+
+    expect(slot.querySelector('.kcf-card-cover[data-kind="ad"]')).not.toBeNull();
+    expect(inner.querySelector(".kcf-card-cover")).toBeNull();
+  });
+
+  it("滚动加载后直接挂在容器下的 .bili-feed-card 就按自身处理", () => {
+    const ad = feedCard(
+      "bili-feed-card",
+      '<a href="https://cm.bilibili.com/cm/api/fees/pc/sync/v2?p=ad_card">广告</a>',
+    );
+    expect(feedSlotOf(ad)).toBe(ad);
   });
 });
