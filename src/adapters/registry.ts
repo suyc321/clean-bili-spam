@@ -9,6 +9,9 @@ import { createCardAdapter } from "./bilibili/create-card-scan";
 /** 首页适配器只处理首页推荐流，不接管视频页/番剧页/专栏页等其他 www 路径。 */
 const HOME_PATHS = new Set(["/", "/index.html"]);
 
+/** 视频播放页的右侧推荐列使用独立的卡片结构。 */
+const VIDEO_PATH_PREFIX = "/video/";
+
 /** 全部已注册适配器；顺序即匹配优先级（先注册先匹配）。 */
 const adapters: PageAdapter[] = [
   // UP 主主页：直接信任页面地址中的 UID，可读取昵称与签名。
@@ -27,9 +30,21 @@ const adapters: PageAdapter[] = [
     matches: (url) => url.hostname === "search.bilibili.com",
     allowSearchModuleFallback: true,
   }),
+  // 播放页右侧推荐列：卡片是 .video-page-card-small（不是 .bili-video-card），
+  // 作者链接与标题结构也不同，用独立适配器提取，避免和首页推荐互相污染。
+  createCardAdapter({
+    id: "bilibili-video-v1",
+    version: 1,
+    pageKind: "video",
+    matches: (url) =>
+      url.hostname === "www.bilibili.com" &&
+      url.pathname.startsWith(VIDEO_PATH_PREFIX),
+    cardSelector: ".video-page-card-small",
+    titleSelectors: [".info p.title[title]", ".info .title"],
+  }),
   // 首页/推荐页：只信任卡片内部的作者链接，防止顶部登录用户污染。
-  // 必须限定路径：视频页的相关推荐也用 .bili-video-card，套用首页适配器
-  // 会把它们当成首页观察入库，并在弹出页误报「适配降级」。
+  // 必须限定路径：播放页右侧推荐列也有视频卡片，套用首页适配器会把它们
+  // 当成首页观察入库，并在弹出页误报「适配降级」。
   createCardAdapter({
     id: "bilibili-home-v1",
     version: 1,

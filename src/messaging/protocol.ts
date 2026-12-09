@@ -27,7 +27,7 @@ const accountKeySchema = z.custom<AccountKey>(
 /** 观察来源校验：页面种类 + 适配器标识与版本。 */
 const sourceSchema = z
   .object({
-    pageKind: z.enum(["home", "search", "space"]),
+    pageKind: z.enum(["home", "search", "space", "video"]),
     adapterId: z.string().min(1).max(100),
     adapterVersion: z.number().int().positive(),
   })

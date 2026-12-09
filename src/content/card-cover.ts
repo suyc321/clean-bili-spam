@@ -1,9 +1,9 @@
 /**
- * 卡片级共享遮罩：广告遮挡与高风险弱化同源。
+ * 卡片级共享遮罩：广告遮挡、高风险弱化与已拉黑同源。
  *
- * 两套场景（feed-ad-cover 的广告卡、badge-renderer 的高风险卡）曾经各写
- * 一份遮罩样式，颜色和点击行为逐渐漂移。现在统一从这里出：
- * 同一个宿主结构、同一份颜色表、同一种点击封锁。
+ * 三套场景（feed-ad-cover 的广告卡、badge-renderer 的高风险卡、
+ * 拉黑后的账号卡）曾经各写一份遮罩样式，颜色和点击行为逐渐漂移。
+ * 现在统一从这里出：同一个宿主结构、同一份颜色表、同一种点击封锁。
  *
  * 点击封锁做两层：遮罩本身 pointer-events: auto 吃掉鼠标事件；
  * 再给卡片内除遮罩和徽章宿主以外的子节点加 inert，把键盘 Tab/回车也拦住
@@ -13,8 +13,8 @@
 import type { CoverColor } from "../domain/types";
 import { HOST_CLASS } from "./badge-renderer";
 
-/** 遮罩场景：广告遮挡 / 高风险弱化。同一卡片可同时各有一个。 */
-export type CardCoverKind = "ad" | "dim";
+/** 遮罩场景：广告遮挡 / 高风险弱化 / 已拉黑。同一卡片可同时挂多个。 */
+export type CardCoverKind = "ad" | "dim" | "blocked";
 
 /** 遮罩宿主类名。同一卡片按 kind 区分，靠 dataset 不认类名。 */
 const COVER_CLASS = "kcf-card-cover";
@@ -33,29 +33,41 @@ interface CoverPalette {
 }
 
 /**
- * 三档颜色都接近不透明：遮罩的职责是盖住内容，半透明白在浅色页面上
- * 会分不清「遮住了」还是「没加载出来」。标签配色随背景翻转保证对比度。
+ * 三档颜色都是完全不透明：遮罩的职责是盖住内容，任何透明度都会让标题、
+ * 封面或标签从底下透出来。标签配色随背景翻转保证对比度。
  */
 const COVER_PALETTES: Record<CoverColor, CoverPalette> = {
   dark: {
-    background: "rgba(24, 25, 28, 0.96)",
+    background: "#18191c",
     labelBackground: "rgba(255, 255, 255, 0.14)",
     labelColor: "#ffffff",
   },
   light: {
-    background: "rgba(247, 249, 250, 0.96)",
+    background: "#f7f9fa",
     labelBackground: "rgba(0, 0, 0, 0.08)",
     labelColor: "#1c1e21",
   },
   // 接近 B 站表单 disabled 灰，视觉上是「不可用」而不是「强调」。
   gray: {
-    background: "rgba(201, 204, 208, 0.96)",
+    background: "#c9ccd0",
     labelBackground: "rgba(0, 0, 0, 0.1)",
     labelColor: "#3d4045",
   },
 };
 
-function coverStyle(palette: CoverPalette): string {
+/** 遮罩标签的位置；默认左上角，右上角用于避开左上角的徽章。 */
+type CoverLabelPosition = "top-left" | "top-right" | "bottom-left";
+
+const LABEL_POSITION_STYLES: Record<CoverLabelPosition, string> = {
+  "top-left": "top: 10px; left: 10px;",
+  "top-right": "top: 10px; right: 10px;",
+  "bottom-left": "bottom: 10px; left: 10px;",
+};
+
+function coverStyle(
+  palette: CoverPalette,
+  labelPosition: CoverLabelPosition,
+): string {
   return `
   :host {
     all: initial;
@@ -75,8 +87,7 @@ function coverStyle(palette: CoverPalette): string {
 
   .label {
     position: absolute;
-    top: 10px;
-    left: 10px;
+    ${LABEL_POSITION_STYLES[labelPosition]}
     padding: 4px 8px;
     border-radius: 999px;
     background: ${palette.labelBackground};
@@ -96,12 +107,20 @@ function coverStyle(palette: CoverPalette): string {
  */
 export function ensureCardCover(
   card: HTMLElement,
-  options: { kind: CardCoverKind; color: CoverColor; label: string },
+  options: {
+    kind: CardCoverKind;
+    color: CoverColor;
+    label: string;
+    /** 标签位置；默认左上角。拉黑遮罩用右上角避开徽章。 */
+    labelPosition?: CoverLabelPosition;
+  },
 ): void {
+  const labelPosition = options.labelPosition ?? "top-left";
   const existing = findCover(card, options.kind);
   if (
     existing !== undefined &&
     existing.dataset.color === options.color &&
+    existing.dataset.labelPosition === labelPosition &&
     existing.shadowRoot?.querySelector(".label")?.textContent === options.label
   ) {
     return;
@@ -116,9 +135,10 @@ export function ensureCardCover(
   host.dataset.kcfOwned = "true";
   host.dataset.kind = options.kind;
   host.dataset.color = options.color;
+  host.dataset.labelPosition = labelPosition;
   const shadow = host.attachShadow({ mode: "open" });
   const style = document.createElement("style");
-  style.textContent = coverStyle(COVER_PALETTES[options.color]);
+  style.textContent = coverStyle(COVER_PALETTES[options.color], labelPosition);
   const cover = document.createElement("div");
   cover.className = "cover";
   const label = document.createElement("span");
@@ -132,8 +152,8 @@ export function ensureCardCover(
 /** 拆掉卡片上指定 kind 的遮罩；没有遮罩时也负责解开 inert。 */
 export function removeCardCover(card: HTMLElement, kind: CardCoverKind): void {
   findCover(card, kind)?.remove();
-  // 只剩没有任何遮罩时才解开 inert：一张卡可能同时有广告和弱化两个遮罩。
-  if (findCover(card, "ad") === undefined && findCover(card, "dim") === undefined) {
+  // 只剩没有任何遮罩时才解开 inert：一张卡可能同时有广告、弱化和拉黑遮罩。
+  if (!hasAnyCover(card)) {
     releaseInert(card);
   }
 }
@@ -164,6 +184,13 @@ function findCover(
       (element as HTMLElement).dataset.kind === kind,
   );
   return existing instanceof HTMLElement ? existing : undefined;
+}
+
+/** 卡片上是否还有任意一种遮罩（拆遮罩时决定要不要解除 inert）。 */
+function hasAnyCover(card: HTMLElement): boolean {
+  return Array.from(card.children).some((element) =>
+    element.classList.contains(COVER_CLASS),
+  );
 }
 
 /** 给卡片内除遮罩与徽章宿主外的直接子节点加 inert，拦截键盘操作。 */

@@ -50,6 +50,46 @@ describe("B站页面适配器", () => {
     });
   });
 
+  it("提取播放页右侧推荐卡片的 BVID、UID 和标题", () => {
+    document.body.innerHTML = `
+      <div class="recommend-list-v1">
+        <div class="video-page-card-small">
+          <a href="/video/BV1zVt3znEc1">
+            <img alt="封面备用标题" src="https://i1.hdslb.com/example.jpg" />
+          </a>
+          <div class="info">
+            <a href="/video/BV1zVt3znEc1">
+              <p class="title" title="推荐视频标题">推荐视频标题</p>
+            </a>
+            <div class="upname">
+              <a href="//space.bilibili.com/2026563810" target="_blank">推荐UP</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const result = scanCurrentPage(
+      document,
+      new URL("https://www.bilibili.com/video/BV1xx411c7mD/"),
+    );
+
+    expect(result.adapterId).toBe("bilibili-video-v1");
+    expect(result.pageKind).toBe("video");
+    expect(result.health).toBe("healthy");
+    expect(result.cards).toHaveLength(1);
+    expect(result.cards[0]).toMatchObject({
+      accountKey: "uid:2026563810",
+      uid: "2026563810",
+      uidSource: "card",
+      displayName: "推荐UP",
+      video: {
+        bvid: "BV1zVt3znEc1",
+        title: "推荐视频标题",
+      },
+    });
+  });
+
   it("搜索用户模块中的视频可以回退到模块级 UID", () => {
     document.body.innerHTML = `
       <section class="video-card-content">
@@ -170,7 +210,7 @@ describe("B站页面适配器", () => {
     });
   });
 
-  it("视频页不套用首页适配器，返回 unsupported", () => {
+  it("视频页只扫描右侧推荐卡，不套用首页卡片选择器", () => {
     document.body.innerHTML = `
       <article class="bili-video-card">
         <a href="https://www.bilibili.com/video/BV1Ab411c7xY">封面</a>
@@ -184,7 +224,8 @@ describe("B站页面适配器", () => {
       new URL("https://www.bilibili.com/video/BV1xx411c7xx"),
     );
 
-    expect(result.health).toBe("unsupported");
+    expect(result.adapterId).toBe("bilibili-video-v1");
     expect(result.cards).toEqual([]);
+    expect(result.health).toBe("degraded");
   });
 });

@@ -31,6 +31,7 @@ import {
   removeBlockedAccount,
 } from "../storage/blocked";
 import {
+  isAccountBlocked,
   isHighRisk,
   refreshAiUnavailable,
   refreshBlockedAccounts,
@@ -188,7 +189,7 @@ async function initialize(): Promise<void> {
 }
 
 const WATCHED_CARD_SELECTOR =
-  ".bili-video-card, .bili-live-card, .bili-feed-card, .floor-single-card";
+  ".bili-video-card, .bili-live-card, .bili-feed-card, .floor-single-card, .video-page-card-small";
 
 /** 新格子或链接一出现就盖，不等待扫描防抖。 */
 function refreshAdCoverFrom(node: Node): void {
@@ -651,6 +652,7 @@ function renderRegisteredCards(): void {
       analysis === undefined ? undefined : () => verifyBlockState(analysis),
     );
     syncDimCover(card.mount.cardElement, analysis);
+    syncBlockedCover(card.mount.cardElement, analysis);
   }
 }
 
@@ -666,15 +668,43 @@ function syncDimCover(
   const shouldDim =
     settings.automaticallyDimHighRisk &&
     isHighRisk(analysis) &&
-    analysis?.disposition === "none";
+    analysis?.disposition === "none" &&
+    analysis !== undefined &&
+    !isAccountBlocked(analysis.accountKey);
   if (shouldDim) {
     ensureCardCover(cardElement, {
       kind: "dim",
       color: settings.coverColor,
       label: "已弱化",
+      // 左上角是徽章；标签放右上角，避免两层文字叠在一起。
+      labelPosition: "top-right",
     });
   } else {
     removeCardCover(cardElement, "dim");
+  }
+}
+
+/**
+ * 同步「已拉黑」遮罩：拉黑成功后当前页不再刷新，用遮罩立即给出结果。
+ *
+ * 以本地拉黑集为准而不是一次性操作，滚动加载的新卡片、SPA 换页和卡片
+ * 复用都会自动对齐；同一账号的多张卡片一起盖住。遮罩颜色与广告遮挡共用
+ * 设置项，徽章宿主豁免 inert，面板里仍可取消拉黑。
+ */
+function syncBlockedCover(
+  cardElement: HTMLElement,
+  analysis: AccountAnalysis | undefined,
+): void {
+  if (analysis !== undefined && isAccountBlocked(analysis.accountKey)) {
+    ensureCardCover(cardElement, {
+      kind: "blocked",
+      color: settings.coverColor,
+      label: "已拉黑该账号",
+      // 左上角是徽章；标签放右上角，避免两层文字叠在一起。
+      labelPosition: "top-right",
+    });
+  } else {
+    removeCardCover(cardElement, "blocked");
   }
 }
 
@@ -1178,6 +1208,11 @@ function markAiFailure(accountKey: AccountKey): void {
  * - 接口请求由内容脚本在页面上下文发起——与用户手动拉黑完全一致
  *   （同源、同 cookie、同 UA）；从 SW 发请求会被 B 站风控 412 拦截。
  * 首次使用前需在设置页点「拉黑授权」一次性授权。
+ *
+ * 拉黑与取消拉黑的成功收尾刻意不同：
+ * - 拉黑多发生在首页/播放页推荐流，不能刷新丢位置；用遮罩盖住当前页卡片。
+ * - 取消拉黑多发生在被拉黑账号的主页，与 B 站官方一致刷新，重新拉取关系
+ *   状态和主页内容。
  */
 async function toggleBlock(
   analysis: AccountAnalysis,
@@ -1218,7 +1253,7 @@ async function toggleBlock(
     );
     return;
   }
-  // 3) 落本地审计并刷新界面（成功才写；失败已在上方提示）。
+  // 3) 落本地审计并更新界面（成功才写；失败已在上方提示）。
   if (action === "block") {
     await addBlockedAccount({
       accountKey: analysis.accountKey,
@@ -1235,9 +1270,17 @@ async function toggleBlock(
     await removeBlockedAccount(analysis.accountKey);
   }
   refreshBlockedAccounts((await getBlockedAccounts()).map((entry) => entry.accountKey));
-  // 与 B 站官方拉黑按钮一致：成功后刷新页面，让用户立即看到结果
-  // （此前不刷新，徽章仍显示旧状态，看起来像没有生效）。
-  location.reload();
+
+  if (action === "unblock") {
+    // 取消拉黑通常发生在被拉黑账号的主页，与 B 站官方一致刷新页面，
+    // 让关系状态和主页内容重新拉取。这里不改成遮罩：主页需要的是最新状态。
+    location.reload();
+    return;
+  }
+
+  // 拉黑后不刷新：保持当前滚动位置和已加载内容，用遮罩盖住该账号
+  // 在当前页的所有卡片。取消拉黑仍走上面的刷新分支。
+  renderRegisteredCards();
 }
 
 /** 弹出页批量拉黑的单个账号。 */

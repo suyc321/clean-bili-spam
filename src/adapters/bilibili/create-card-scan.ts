@@ -1,6 +1,7 @@
 /**
- * B 站视频卡片扫描器工厂：三种页面（首页/搜索/空间）共用同一套
- * 选择器候选与提取流程，仅通过配置开关区分身份兜底策略。
+ * B 站视频卡片扫描器工厂：首页/搜索/空间页共用通用视频卡结构，
+ * 播放页右侧推荐列通过选择器覆盖复用同一套提取流程。
+ * 各页面仅通过配置开关区分身份兜底策略与卡片结构。
  */
 import type {
   AdapterDiagnostic,
@@ -53,6 +54,10 @@ export interface CardScanConfig {
   version: number;
   pageKind: PageKind;
   matches(url: URL): boolean;
+  /** 卡片根选择器；缺省使用首页/搜索/空间通用的 `.bili-video-card`。 */
+  cardSelector?: string;
+  /** 标题候选；缺省使用通用视频卡标题选择器。 */
+  titleSelectors?: readonly string[];
   /** 允许在搜索模块容器内查找作者链接（搜索页卡片结构特殊）。 */
   allowSearchModuleFallback?: boolean;
   /** 允许直接信任空间页地址中的 UID（UP 主主页）。 */
@@ -81,7 +86,10 @@ export function createCardAdapter(config: CardScanConfig): PageAdapter {
  * 增量候选里经常是推荐流外壳 `.bili-feed-card`，真正的视频卡在里面。
  * 外壳本身不是 `.bili-video-card`，直接丢掉会让这一轮变成 0 张卡。
  */
-function collectCandidateCards(candidateCards: Iterable<Element>): HTMLElement[] {
+function collectCandidateCards(
+  candidateCards: Iterable<Element>,
+  cardSelector: string,
+): HTMLElement[] {
   const collected: HTMLElement[] = [];
   const seen = new Set<HTMLElement>();
   const add = (element: HTMLElement): void => {
@@ -95,11 +103,11 @@ function collectCandidateCards(candidateCards: Iterable<Element>): HTMLElement[]
     if (!(element instanceof HTMLElement)) {
       continue;
     }
-    if (element.matches(CARD_SELECTOR)) {
+    if (element.matches(cardSelector)) {
       add(element);
       continue;
     }
-    for (const card of element.querySelectorAll<HTMLElement>(CARD_SELECTOR)) {
+    for (const card of element.querySelectorAll<HTMLElement>(cardSelector)) {
       add(card);
     }
   }
@@ -125,10 +133,11 @@ function scanCards(
   config: CardScanConfig,
   candidateCards?: Iterable<Element>,
 ): AdapterScanResult {
+  const cardSelector = config.cardSelector ?? CARD_SELECTOR;
   const cardElements =
     candidateCards === undefined
-      ? Array.from(document.querySelectorAll<HTMLElement>(CARD_SELECTOR))
-      : collectCandidateCards(candidateCards);
+      ? Array.from(document.querySelectorAll<HTMLElement>(cardSelector))
+      : collectCandidateCards(candidateCards, cardSelector);
   const diagnostics: AdapterDiagnostic[] = [
     {
       selectorKey: "video-card",
@@ -219,7 +228,11 @@ function extractCard(
   );
   // 标题多级兜底：标题元素 title 属性 → 锚点 title → 锚点文本 → 封面 alt。
   const rawTitle =
-    readTextBySelectors(cardElement, TITLE_SELECTORS, "title") ??
+    readTextBySelectors(
+      cardElement,
+      config.titleSelectors ?? TITLE_SELECTORS,
+      "title",
+    ) ??
     compactText(videoAnchor.getAttribute("title")) ??
     compactText(videoAnchor.textContent) ??
     readCoverAlt(cardElement);
@@ -441,7 +454,7 @@ function ownerFromAnchor(
  */
 function readTextBySelectors(
   root: ParentNode,
-  selectors: string[],
+  selectors: readonly string[],
   preferredAttribute?: string,
 ): string | undefined {
   for (const selector of selectors) {

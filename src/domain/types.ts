@@ -21,7 +21,7 @@
 export type AiApiFormat = "openai_chat" | "anthropic" | "responses";
 
 /** 支持扫描的页面种类：首页/推荐页、搜索结果页、UP 主主页。 */
-export type PageKind = "home" | "search" | "space";
+export type PageKind = "home" | "search" | "space" | "video";
 
 /**
  * 本地触发器信号标识（实现见 features/review-trigger.ts）。

@@ -695,6 +695,14 @@ export function refreshBlockedAccounts(accountKeys: Iterable<string>): void {
 }
 
 /**
+ * 同步查询账号是否已被本地记录为拉黑。
+ * 供卡片遮罩同步使用：遮罩每轮扫描都要对齐，不能为每张卡读一次异步存储。
+ */
+export function isAccountBlocked(accountKey: string): boolean {
+  return blockedAccountKeys.has(accountKey);
+}
+
+/**
  * 同步「AI 判定失败」的账号清单。
  * 复核成功后调用方应把该账号移出，让徽章恢复成 AI 主结论形态。
  */

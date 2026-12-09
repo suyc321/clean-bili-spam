@@ -1,4 +1,4 @@
-// 共享卡片遮罩：两种 kind 共存、inert 点击封锁与豁免、隐藏与恢复。
+// 共享卡片遮罩：多种 kind 共存、inert 点击封锁与豁免、隐藏与恢复。
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ensureCardCover,
@@ -70,6 +70,43 @@ describe("共享卡片遮罩", () => {
     expect(inner.hasAttribute("inert")).toBe(true);
     removeCardCover(card, "dim");
     expect(inner.hasAttribute("inert")).toBe(false);
+  });
+
+  it("拉黑遮罩与广告遮罩共存，拆掉其中一个仍锁点击", () => {
+    const card = makeCard();
+    ensureCardCover(card, { kind: "ad", color: "dark", label: "已遮挡广告" });
+    ensureCardCover(card, {
+      kind: "blocked",
+      color: "dark",
+      label: "已拉黑该账号",
+    });
+    const inner = card.querySelector(".inner")!;
+
+    removeCardCover(card, "blocked");
+    expect(inner.hasAttribute("inert")).toBe(true);
+    expect(
+      card.querySelector<HTMLElement>(".kcf-card-cover")?.dataset.kind,
+    ).toBe("ad");
+
+    removeCardCover(card, "ad");
+    expect(inner.hasAttribute("inert")).toBe(false);
+  });
+
+  it("拉黑遮罩完全不透明，标签放右上角避开徽章", () => {
+    const card = makeCard();
+    ensureCardCover(card, {
+      kind: "blocked",
+      color: "dark",
+      label: "已拉黑该账号",
+      labelPosition: "top-right",
+    });
+    const style = card
+      .querySelector(".kcf-card-cover")!
+      .shadowRoot!.querySelector("style")!.textContent!;
+    // 纯黑必须真的是纯黑：任何透明度都会让标题和封面透出来。
+    expect(style).toContain("background: #18191c");
+    expect(style).toContain("right: 10px");
+    expect(style).not.toContain("rgba(24, 25, 28, 0.96)");
   });
 
   it("不碰页面自己加的 inert", () => {

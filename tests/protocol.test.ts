@@ -86,6 +86,47 @@ describe("运行时消息协议", () => {
     expect(request.type).toBe("observations.ingest");
   });
 
+  it("接受播放页推荐列的 video 来源", () => {
+    const request = parseRuntimeRequest({
+      protocolVersion: 1,
+      requestId: "request-video",
+      type: "observations.ingest",
+      payload: {
+        observations: [
+          {
+            schemaVersion: 1,
+            accountKey: "uid:456",
+            uid: "456",
+            profileUrl: "https://space.bilibili.com/456",
+            videos: [
+              {
+                videoKey: "BV1zVt3znEc1",
+                bvid: "BV1zVt3znEc1",
+                title: "播放页推荐视频",
+                videoUrl: "https://www.bilibili.com/video/BV1zVt3znEc1",
+                metricsRaw: [],
+                source: {
+                  pageKind: "video",
+                  adapterId: "bilibili-video-v1",
+                  adapterVersion: 1,
+                },
+                observedAtMs: 1_000,
+              },
+            ],
+            missingFields: [],
+            source: {
+              pageKind: "video",
+              adapterId: "bilibili-video-v1",
+              adapterVersion: 1,
+            },
+            observedAtMs: 1_000,
+          },
+        ],
+      },
+    });
+    expect(request.type).toBe("observations.ingest");
+  });
+
   it("拒绝携带未声明 idempotencyKey 等额外字段的观察上报", () => {
     expect(() =>
       parseRuntimeRequest({
