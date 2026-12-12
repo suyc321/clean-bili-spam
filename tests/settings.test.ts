@@ -48,6 +48,13 @@ describe("设置归一化", () => {
     expect(normalizeSettings({ autoFillFeed: false }).autoFillFeed).toBe(false);
   });
 
+  it("首页横幅默认保留，显式开启后保留", () => {
+    expect(normalizeSettings({}).hideHomeBanner).toBe(false);
+    expect(normalizeSettings({ hideHomeBanner: true }).hideHomeBanner).toBe(
+      true,
+    );
+  });
+
   it("预取批数默认三批，越界按整数裁剪", () => {
     expect(normalizeSettings({}).autoFillBatches).toBe(3);
     expect(normalizeSettings({ autoFillBatches: 2 }).autoFillBatches).toBe(2);

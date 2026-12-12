@@ -576,6 +576,21 @@ export function OptionsApp(): React.JSX.Element {
                     </div>
                     <div className="setting-row">
                       <div className="setting-copy">
+                        <h2>隐藏首页轮播横幅</h2>
+                        <p>
+                          首页顶部的大幅轮播占 2×2 个卡片位；开启后隐藏，后面的视频自动补位。默认关闭。
+                        </p>
+                      </div>
+                      <Toggle
+                        checked={draft.hideHomeBanner}
+                        label="隐藏首页轮播横幅"
+                        onChange={(checked) =>
+                          setDraft({ ...draft, hideHomeBanner: checked })
+                        }
+                      />
+                    </div>
+                    <div className="setting-row">
+                      <div className="setting-copy">
                         <h2>弱化高概率卡片</h2>
                         <p>AI 概率达到 80 时盖住卡片，默认关闭。</p>
                       </div>

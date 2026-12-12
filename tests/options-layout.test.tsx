@@ -85,6 +85,7 @@ describe("设置页布局", () => {
     );
     expect(labels).toEqual(["设置", "名单", "数据"]);
     expect(container.textContent).toContain("显示标签");
+    expect(container.textContent).toContain("隐藏首页轮播横幅");
     expect(container.textContent).toContain("广告和强插");
     expect(container.textContent).toContain("直接隐藏");
     expect(container.textContent).toContain("自动补位");

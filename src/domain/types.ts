@@ -329,6 +329,14 @@ export interface ExtensionSettings {
   autoFillFeed: boolean;
   /** 自动补位提前预取几批（1-4，默认 3）。 */
   autoFillBatches: number;
+  /**
+   * 是否隐藏首页顶部的大幅轮播横幅（默认关闭）。
+   *
+   * 横幅是首页 CSS Grid 里占 2×2 格的第一个网格项；隐藏后后面的视频卡
+   * 由 Grid 自动回流填满这块区域。它属于编辑/活动内容而不是广告，
+   * 因此做成独立开关，不与 feedAdMode 绑定。
+   */
+  hideHomeBanner: boolean;
   /** 本地观察数据的保留天数（7-365）。 */
   retentionDays: number;
   /** 每个账号最多保留的投稿观察条数（5-50）。 */

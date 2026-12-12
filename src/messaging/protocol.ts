@@ -83,6 +83,7 @@ const settingsPatchSchema = z
     coverColor: z.enum(["dark", "light", "gray"]).optional(),
     autoFillFeed: z.boolean().optional(),
     autoFillBatches: z.number().optional(),
+    hideHomeBanner: z.boolean().optional(),
     retentionDays: z.number().optional(),
     maxVideosPerAccount: z.number().optional(),
     showOnboarding: z.boolean().optional(),

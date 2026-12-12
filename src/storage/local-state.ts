@@ -93,6 +93,7 @@ const settingsSchema = z
     coverColor: z.enum(["dark", "light", "gray"]).optional(),
     autoFillFeed: z.boolean().optional(),
     autoFillBatches: z.number().optional(),
+    hideHomeBanner: z.boolean().optional(),
     // 旧版本布尔开关：仅用于向 feedAdMode 迁移，见 normalizeSettings。
     coverFeedAds: z.boolean().optional(),
     retentionDays: z.number().optional(),

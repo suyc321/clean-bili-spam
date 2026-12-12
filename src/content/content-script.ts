@@ -47,6 +47,7 @@ import {
 } from "./card-enrichment";
 import { ensureCardCover, removeCardCover } from "./card-cover";
 import { waitForDocumentElement } from "./document-ready";
+import { syncHomeBanner } from "./home-banner";
 import {
   AD_COVER_SELECTOR,
   syncAdCovers,
@@ -175,6 +176,8 @@ async function initialize(): Promise<void> {
   settingsLoaded = true;
   coverReady = true;
   syncAds(document);
+  // 首页横幅与扫描无关，设置一读到就同步，尽量缩短首屏可见时间。
+  syncHomeBanner(document, settings.hideHomeBanner, new URL(location.href));
   // 同步本地拉黑记录，让面板按钮显示「取消拉黑」状态。
   try {
     refreshBlockedAccounts(
@@ -316,6 +319,8 @@ function observeSettingsChanges(): void {
     coverReady = true;
     syncAds(document);
     syncSkeletonHideStyle();
+    // 开关在已打开的页面上立刻生效：隐藏时注入样式，关闭时移除。
+    syncHomeBanner(document, settings.hideHomeBanner, new URL(location.href));
     // 关掉自动补位或改了预取批数时清空补位状态：按新设置重新计算缓冲。
     if (
       !settings.autoFillFeed ||
@@ -812,6 +817,8 @@ async function scanAndRender(force: boolean): Promise<void> {
       autoReviewQueued.clear();
       // 换页后旧的滚动态不再适用；新页面从零开始计算补位额度。
       resetAutoFillState();
+      // 只在首页隐藏横幅：进入首页时注入，离开时移除。
+      syncHomeBanner(document, settings.hideHomeBanner, new URL(location.href));
       force = true;
     }
 
@@ -908,6 +915,8 @@ async function scanAndRender(force: boolean): Promise<void> {
     summary = buildPageSummary(result, renderedCards, analyses);
     // 页面类型可能在 SPA 路由里变化，每次扫描后对齐骨架隐藏样式。
     syncSkeletonHideStyle();
+    // 根节点或横幅晚于设置就绪时，这里补一次注入；幂等，开销可忽略。
+    syncHomeBanner(document, settings.hideHomeBanner, new URL(location.href));
     // 能解析出身份的卡片就是有效观察，不再受单轮候选健康度牵连。
     if (settings.aiEnabled && freshCards.length > 0) {
       enqueueAutoReviews(freshCards.map((card) => card.accountKey));

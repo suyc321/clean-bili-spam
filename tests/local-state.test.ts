@@ -243,6 +243,14 @@ describe("本地用户处置状态", () => {
     expect(JSON.stringify(bundle)).not.toContain("sk-secret");
   });
 
+  it("首页横幅开关缺失时按默认关闭处理，显式开启后保留", async () => {
+    storedValues[STORAGE_KEYS.settings] = { showBadges: true };
+    expect((await getSettings()).hideHomeBanner).toBe(false);
+
+    storedValues[STORAGE_KEYS.settings] = { hideHomeBanner: true };
+    expect((await getSettings()).hideHomeBanner).toBe(true);
+  });
+
   it("导入不含 Key 的文件时保留本机已有的 API Key", async () => {
     storedValues[STORAGE_KEYS.settings] = {
       aiEndpoint: "https://api.example.com/v1",

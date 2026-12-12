@@ -167,6 +167,7 @@ describe("运行时消息协议", () => {
             showOnboarding: false,
             autoFillFeed: false,
             autoFillBatches: 2,
+            hideHomeBanner: true,
           },
         },
       }).type,
@@ -178,6 +179,17 @@ describe("运行时消息协议", () => {
         requestId: "request-7",
         type: "settings.patch",
         payload: { patch: { showOnboarding: "yes" } },
+      }),
+    ).toThrow();
+  });
+
+  it("首页横幅开关只接受布尔值", () => {
+    expect(() =>
+      parseRuntimeRequest({
+        protocolVersion: 1,
+        requestId: "request-hide-banner",
+        type: "settings.patch",
+        payload: { patch: { hideHomeBanner: "yes" } },
       }),
     ).toThrow();
   });
