@@ -14,7 +14,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   coverColor: "dark", // 遮罩默认纯黑，与早期广告遮挡一致
   autoFillFeed: true, // 隐藏广告后默认静默预取，尽量避免露出加载占位
   autoFillBatches: 3, // 默认提前预取三批，约覆盖三屏滚动
-  hideHomeBanner: false, // 首页横幅是编辑内容，默认保留，由用户显式开启
+  hideHomeBanner: true, // 首页轮播常夹带活动/商业推广，默认隐藏，可在设置页恢复
   retentionDays: 90,
   maxVideosPerAccount: 20,
   showOnboarding: true,

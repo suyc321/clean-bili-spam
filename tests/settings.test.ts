@@ -48,10 +48,10 @@ describe("设置归一化", () => {
     expect(normalizeSettings({ autoFillFeed: false }).autoFillFeed).toBe(false);
   });
 
-  it("首页横幅默认保留，显式开启后保留", () => {
-    expect(normalizeSettings({}).hideHomeBanner).toBe(false);
-    expect(normalizeSettings({ hideHomeBanner: true }).hideHomeBanner).toBe(
-      true,
+  it("首页横幅默认隐藏，显式关闭后保留", () => {
+    expect(normalizeSettings({}).hideHomeBanner).toBe(true);
+    expect(normalizeSettings({ hideHomeBanner: false }).hideHomeBanner).toBe(
+      false,
     );
   });
 

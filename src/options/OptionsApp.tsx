@@ -578,7 +578,7 @@ export function OptionsApp(): React.JSX.Element {
                       <div className="setting-copy">
                         <h2>隐藏首页轮播横幅</h2>
                         <p>
-                          首页顶部的大幅轮播占 2×2 个卡片位；开启后隐藏，后面的视频自动补位。默认关闭。
+                          首页顶部的大幅轮播占 2×2 个卡片位；开启后隐藏，后面的视频自动补位。默认隐藏，可在设置页关闭。
                         </p>
                       </div>
                       <Toggle
