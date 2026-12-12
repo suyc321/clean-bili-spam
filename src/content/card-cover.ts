@@ -55,6 +55,22 @@ const COVER_PALETTES: Record<CoverColor, CoverPalette> = {
   },
 };
 
+/**
+ * 取遮罩底色与标签文字色。
+ *
+ * 右下角浮动广告按钮这类小型遮罩也复用同一套配色，避免两处颜色漂移。
+ */
+export function coverColorsFor(color: CoverColor): {
+  background: string;
+  labelColor: string;
+} {
+  const palette = COVER_PALETTES[color];
+  return {
+    background: palette.background,
+    labelColor: palette.labelColor,
+  };
+}
+
 /** 遮罩标签的位置；默认左上角，右上角用于避开左上角的徽章。 */
 type CoverLabelPosition = "top-left" | "top-right" | "bottom-left";
 

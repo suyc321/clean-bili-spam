@@ -31,6 +31,7 @@
  */
 import type { CoverColor, FeedAdMode } from "../domain/types";
 import { ensureCardCover, removeCardCover, setCardHidden } from "./card-cover";
+import { syncPaletteAdCover } from "./palette-ad-cover";
 
 /** 首页推荐流格子、分区强插格子，以及独立的直播卡。 */
 const CARD_SELECTOR = ".bili-feed-card, .floor-single-card, .bili-live-card";
@@ -245,6 +246,14 @@ export function syncAdCovers(
   // 广告角标/计费链接在所有页面都要处理：搜索页的推广卡带投稿链接，
   // 只靠「没有投稿链接」的规则识别不到。
   syncAdMarkerCards(root, mode, color, onAction);
+  // 首页右下角浮动广告由 Vue teleport 动态渲染，节点会被重建，
+  // 因此单独用 CSS 控制；非首页路径会在模块内自行移除样式。
+  syncPaletteAdCover(
+    mode,
+    color,
+    pathname,
+    root instanceof Document ? root : (root.ownerDocument ?? document),
+  );
   if (!isVideoPagePath(pathname)) {
     return;
   }

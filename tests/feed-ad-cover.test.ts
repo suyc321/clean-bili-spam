@@ -4,6 +4,7 @@ import {
   isForcedFeedCard,
   syncAdCovers,
 } from "../src/content/feed-ad-cover";
+import { PALETTE_AD_STYLE_ID } from "../src/content/palette-ad-cover";
 
 function feedCard(className: string, html: string): HTMLElement {
   const element = document.createElement("div");
@@ -15,6 +16,7 @@ function feedCard(className: string, html: string): HTMLElement {
 
 describe("推荐流强插卡片", () => {
   afterEach(() => {
+    document.getElementById(PALETTE_AD_STYLE_ID)?.remove();
     document.body.replaceChildren();
   });
 
@@ -215,6 +217,7 @@ describe("推荐流强插卡片", () => {
 
 describe("广告角标与计费链接", () => {
   afterEach(() => {
+    document.getElementById(PALETTE_AD_STYLE_ID)?.remove();
     document.body.replaceChildren();
   });
 
