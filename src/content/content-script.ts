@@ -57,6 +57,7 @@ import { waitForDocumentElement } from "./document-ready";
 import { syncHomeBanner } from "./home-banner";
 import {
   AD_COVER_SELECTOR,
+  isVideoPagePath,
   syncAdCovers,
   type AdActionKind,
 } from "./feed-ad-cover";
@@ -258,6 +259,12 @@ async function initialize(): Promise<void> {
  * `optimisticallyPaintNewCards` 靠这个标记判断能不能在 SSR 卡片上动手。
  */
 function waitForHydrationSettled(): Promise<void> {
+  // 播放页的 `load` 不代表 B 站渲染完：实测 load 在 0.5~1 秒，页头 Vue 应用
+  // 要到 2.3~3.8 秒才挂载完成（#biliMainHeader 获得 data-v-app）。这段时间里
+  // 往右侧推荐卡插徽章，会让页头挂载失败、整条导航栏变成空白。
+  if (isVideoPagePath(location.pathname)) {
+    return waitForVideoHeaderMounted();
+  }
   if (document.readyState === "complete") {
     hydrationSettled = true;
     return Promise.resolve();
@@ -274,6 +281,43 @@ function waitForHydrationSettled(): Promise<void> {
     };
     window.addEventListener("load", finish, { once: true });
     window.setTimeout(finish, 1_500);
+  });
+}
+
+/** 播放页页头挂载完成的等待上限；超时后照常挂徽章。 */
+const VIDEO_HEADER_MOUNT_TIMEOUT_MS = 10_000;
+
+/** 等播放页页头的 Vue 应用挂载完成（容器带上 data-v-app）。 */
+function waitForVideoHeaderMounted(): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const isMounted = (): boolean =>
+      document.getElementById("biliMainHeader")?.hasAttribute("data-v-app") ===
+      true;
+    const observer = new MutationObserver(() => {
+      if (isMounted()) {
+        finish();
+      }
+    });
+    const finish = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      observer.disconnect();
+      hydrationSettled = true;
+      resolve();
+    };
+    observer.observe(document, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-v-app"],
+    });
+    if (isMounted()) {
+      finish();
+      return;
+    }
+    window.setTimeout(finish, VIDEO_HEADER_MOUNT_TIMEOUT_MS);
   });
 }
 
@@ -1164,6 +1208,13 @@ function publishSummary(): void {
  * @param force true 时忽略卡片签名缓存，全部重新提交与渲染
  */
 async function scanAndRender(force: boolean): Promise<void> {
+  // B 站还没渲染完时只处理广告，不往卡片里插徽章。MutationObserver 触发的
+  // 防抖扫描以前不受 hydration 门控，会抢在页头挂载前改 DOM。
+  // 渲染完成后 initialize() 会做一次全量扫描，把这段时间的卡片补上。
+  if (!hydrationSettled) {
+    syncAds(document);
+    return;
+  }
   if (scanRunning) {
     scanAgain = true;
     return;
