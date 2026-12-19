@@ -7,6 +7,7 @@ import type {
 import { DEFAULT_JUDGMENT_CRITERIA } from "../src/domain/settings";
 import {
   MAX_PROMPT_VIDEOS,
+  beijingDate,
   buildReviewMessages,
   describeHttpFailure,
   evidenceSignature,
@@ -50,9 +51,11 @@ describe("AI 复核提示词", () => {
     expect(user.archiveCount).toBeUndefined();
   });
 
-  it("user 消息只包含昵称、简介、标题与发布时间文本", () => {
+  it("user 消息只包含昵称、简介、标题与发布日期", () => {
+    // 2026-12-19 10:00 北京时间
+    const atMs = Date.UTC(2026, 11, 19, 2, 0, 0);
     const messages = buildReviewMessages(makeProfile(), [
-      makeVideo("标题甲", "2小时前"),
+      makeVideo("标题甲", "2小时前", atMs),
     ]);
     expect(messages).toHaveLength(2);
     expect(messages[0]!.role).toBe("system");
@@ -69,7 +72,25 @@ describe("AI 复核提示词", () => {
       displayName: "测试账号",
       profileBio: "测试简介",
     });
-    expect(user.videos).toEqual([{ title: "标题甲", publishedText: "2小时前" }]);
+    // 相对时间原文不进提示词，换成北京时间日期。
+    expect(user.videos).toEqual([
+      { title: "标题甲", publishedDate: "2026-12-19" },
+    ]);
+  });
+
+  it("没有时间戳时才回退到页面原文", () => {
+    const video = { ...makeVideo("标题甲", "2025-03-01") };
+    delete (video as { publishedAtMs?: number }).publishedAtMs;
+    const user = parseUserPayload(buildReviewMessages(makeProfile(), [video]));
+    expect(user.videos).toEqual([
+      { title: "标题甲", publishedDate: "2025-03-01" },
+    ]);
+  });
+
+  it("北京时间日期不受运行环境时区影响", () => {
+    // UTC 16:30 已是北京时间次日 00:30。
+    expect(beijingDate(Date.UTC(2026, 11, 18, 16, 30))).toBe("2026-12-19");
+    expect(beijingDate(Date.UTC(2026, 11, 18, 15, 59))).toBe("2026-12-18");
   });
 
   it("标题数量超过上限时截断", () => {
@@ -182,10 +203,33 @@ describe("AI 证据签名", () => {
     );
   });
 
+  it("相对时间随观察时间变化时签名不变", () => {
+    const day = 86_400_000;
+    // 同一条投稿：上午看到是「2小时前」，下午看到是「7小时前」，
+    // 相对时间换算出的时间戳也差了几分钟，但都落在同一天。
+    const morning = [makeVideo("标题甲", "2小时前", Date.UTC(2026, 11, 19, 1, 0))];
+    const afternoon = [makeVideo("标题甲", "7小时前", Date.UTC(2026, 11, 19, 1, 3))];
+    expect(evidenceSignature(makeProfile(), afternoon)).toBe(
+      evidenceSignature(makeProfile(), morning),
+    );
+    // 「3天前」次日变成「4天前」，换算出的日期相同。
+    const today = [makeVideo("标题乙", "3天前", Date.UTC(2026, 11, 16, 4) )];
+    const tomorrow = [makeVideo("标题乙", "4天前", Date.UTC(2026, 11, 16, 4) + 60_000)];
+    expect(evidenceSignature(makeProfile(), tomorrow)).toBe(
+      evidenceSignature(makeProfile(), today),
+    );
+    // 发布日期真的不同才改变签名。
+    const otherDay = [makeVideo("标题乙", "3天前", Date.UTC(2026, 11, 16, 4) + day)];
+    expect(evidenceSignature(makeProfile(), otherDay)).not.toBe(
+      evidenceSignature(makeProfile(), today),
+    );
+  });
+
   it("未进入提示词前 20 条的投稿变化不影响签名", () => {
+    const day = 86_400_000;
     const videos = Array.from({ length: 25 }, (_, index) =>
-      // 时间从新到旧，索引 20-24 排在提示词截断之外。
-      makeVideo(`标题${index}`, undefined, 10_000 - index),
+      // 每条相差一天、从新到旧，索引 20-24 排在提示词截断之外。
+      makeVideo(`标题${index}`, undefined, 100 * day - index * day),
     );
     const changed = videos.map((video, index) =>
       index === 24 ? { ...video, title: "被改掉的标题" } : video,

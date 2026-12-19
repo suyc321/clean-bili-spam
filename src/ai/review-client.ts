@@ -43,8 +43,10 @@ import {
  *         用户可在设置里替换口径；未改时仍使用内置口径。
  *   rv5 — 提示词注入加固：账号资料明确标记为不可信数据，数据块内的
  *         任何指令都不得执行；尖括号做转义，资料无法闭合数据块。
+ *   rv6 — 投稿发布时间从页面原文（「3天前」）改为北京时间日期 publishedDate，
+ *         避免相对时间漂移让证据签名变化、结论提前失效而重复判定。
  */
-export const REVIEW_PROMPT_VERSION = "rv5";
+export const REVIEW_PROMPT_VERSION = "rv6";
 
 /** 单次复核请求的超时时间。 */
 const AI_TIMEOUT_MS = 30_000;
@@ -224,25 +226,47 @@ type EvidenceProfile = Pick<
 type EvidenceVideo = Pick<VideoObservationRecord, "title" | "publishedText"> &
   Partial<Pick<VideoObservationRecord, "videoKey" | "publishedAtMs">>;
 
-/** 按发布时间从新到旧排序；缺失时按标题与 BVID 保证稳定。 */
+/** 北京时间相对 UTC 的偏移。B 站卡片上的日期按北京时间展示。 */
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1_000;
+
+/** 时间戳换算成北京时间的 `YYYY-MM-DD`；不依赖运行环境的时区。 */
+export function beijingDate(atMs: number): string {
+  return new Date(atMs + BEIJING_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * 提示词与证据签名里使用的发布时间。
+ *
+ * 不能直接用页面原文：「3天前」「5小时前」随观察时间变化，同一视频过几小时
+ * 再被看到时文字就变了，证据签名跟着变，AI 结论被当成过期而重新判定。
+ * 有时间戳时统一换成绝对日期；只有原文、解析不出时间戳时才用原文
+ * （这类原文一般是「2025-03-01」这种本身稳定的格式）。
+ */
+function evidencePublishedDate(video: EvidenceVideo): string | undefined {
+  if (typeof video.publishedAtMs === "number") {
+    return beijingDate(video.publishedAtMs);
+  }
+  return video.publishedText;
+}
+
+/**
+ * 按发布日期从新到旧排序；同日或缺失时按标题与 BVID 保证稳定。
+ *
+ * 比较的是日期而不是毫秒：相对时间换算出的毫秒随观察时间漂移，
+ * 按毫秒排序会让同日投稿的先后、进而入选的前 20 条来回变化。
+ */
 function compareEvidenceVideos(
   left: EvidenceVideo,
   right: EvidenceVideo,
 ): number {
-  const recency = evidenceRecency(right) - evidenceRecency(left);
-  if (recency !== 0) {
-    return recency;
-  }
+  const leftDate = typeof left.publishedAtMs === "number" ? evidencePublishedDate(left) ?? "" : "";
+  const rightDate = typeof right.publishedAtMs === "number" ? evidencePublishedDate(right) ?? "" : "";
+  // 没有时间戳的排在后面；`YYYY-MM-DD` 的字典序就是时间序。
   return (
+    compareText(rightDate, leftDate) ||
     compareText(left.title, right.title) ||
-    compareText(left.publishedText ?? "", right.publishedText ?? "") ||
     compareText(left.videoKey ?? "", right.videoKey ?? "")
   );
-}
-
-/** 缺失发布时间时排在已知时间之后，并保持稳定。 */
-function evidenceRecency(video: EvidenceVideo): number {
-  return typeof video.publishedAtMs === "number" ? video.publishedAtMs : -1;
 }
 
 function compareText(left: string, right: string): number {
@@ -271,12 +295,13 @@ function buildPromptPayload(
     ...(profile.archiveCount === undefined
       ? {}
       : { archiveCount: profile.archiveCount }),
-    videos: ordered.map((video) => ({
-      title: video.title,
-      ...(video.publishedText === undefined
-        ? {}
-        : { publishedText: video.publishedText }),
-    })),
+    videos: ordered.map((video) => {
+      const publishedDate = evidencePublishedDate(video);
+      return {
+        title: video.title,
+        ...(publishedDate === undefined ? {} : { publishedDate }),
+      };
+    }),
   };
 }
 
