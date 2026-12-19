@@ -29,9 +29,9 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   logAiExchange: false, // 后台控制台打印完整请求与响应：含用户数据，默认关闭，排查问题时再开
 };
 
-/** 自动补位可选的预取批数范围。 */
-export const MIN_AUTO_FILL_BATCHES = 1;
-export const MAX_AUTO_FILL_BATCHES = 4;
+/** 自动补位可选的预取批数范围（默认 3；上限 20 防止误填超大值疯狂预取）。 */
+export const MIN_AUTO_FILL_BATCHES = 3;
+export const MAX_AUTO_FILL_BATCHES = 20;
 
 /** 判定口径的长度上限，避免把单次判定的上下文撑得过长。 */
 export const MAX_JUDGMENT_CRITERIA_LENGTH = 2_000;

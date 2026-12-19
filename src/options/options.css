@@ -371,6 +371,10 @@ select {
   font-weight: 600;
 }
 
+.field.inline-number {
+  width: 112px;
+}
+
 .field-hint {
   color: #636366;
   font-size: 11px;

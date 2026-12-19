@@ -327,7 +327,7 @@ export interface ExtensionSettings {
    * 开启时纯骨架占位也会隐藏，避免加载中途露出灰块。
    */
   autoFillFeed: boolean;
-  /** 自动补位提前预取几批（1-4，默认 3）。 */
+  /** 自动补位提前预取几批（3-20，默认 3）。 */
   autoFillBatches: number;
   /**
    * 是否隐藏首页顶部的大幅轮播横幅（默认隐藏）。

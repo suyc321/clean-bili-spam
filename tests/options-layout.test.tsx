@@ -90,7 +90,15 @@ describe("设置页布局", () => {
     expect(container.textContent).toContain("直接隐藏");
     expect(container.textContent).toContain("自动补位");
     expect(container.textContent).toContain("预取批数");
-    expect(container.textContent).toContain("3 批");
+    const batchInput = [...container.querySelectorAll("label.field")]
+      .find((label) => label.textContent?.includes("批数"))
+      ?.querySelector<HTMLInputElement>("input");
+    expect(batchInput).toBeDefined();
+    expect(batchInput!.type).toBe("number");
+    expect(batchInput!.value).toBe("3");
+    expect(batchInput!.min).toBe("3");
+    expect(batchInput!.max).toBe("20");
+    expect(batchInput!.step).toBe("1");
     expect(container.textContent).toContain("遮罩颜色");
     expect(container.querySelector("#ai")).not.toBeNull();
     expect(container.textContent).toContain("拉黑授权");

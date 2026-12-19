@@ -56,11 +56,12 @@ describe("设置归一化", () => {
     );
   });
 
-  it("预取批数默认三批，越界按整数裁剪", () => {
+  it("预取批数默认三批，范围 3–20，越界按整数裁剪", () => {
     expect(normalizeSettings({}).autoFillBatches).toBe(3);
-    expect(normalizeSettings({ autoFillBatches: 2 }).autoFillBatches).toBe(2);
-    expect(normalizeSettings({ autoFillBatches: 0 }).autoFillBatches).toBe(1);
-    expect(normalizeSettings({ autoFillBatches: 9 }).autoFillBatches).toBe(4);
+    expect(normalizeSettings({ autoFillBatches: 2 }).autoFillBatches).toBe(3);
+    expect(normalizeSettings({ autoFillBatches: 0 }).autoFillBatches).toBe(3);
+    expect(normalizeSettings({ autoFillBatches: 9 }).autoFillBatches).toBe(9);
+    expect(normalizeSettings({ autoFillBatches: 25 }).autoFillBatches).toBe(20);
     expect(normalizeSettings({ autoFillBatches: 2.6 }).autoFillBatches).toBe(3);
   });
 

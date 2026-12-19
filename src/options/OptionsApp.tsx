@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DEFAULT_JUDGMENT_CRITERIA,
+  DEFAULT_SETTINGS,
   MAX_AUTO_FILL_BATCHES,
   MAX_JUDGMENT_CRITERIA_LENGTH,
   MIN_AUTO_FILL_BATCHES,
@@ -21,6 +22,17 @@ import { MetricsPanel } from "./MetricsPanel";
 import { ModelCombo } from "./ModelCombo";
 
 const AUDIT_PAGE_SIZE = 20;
+
+/** 预取批数输入兜底：非有限值回默认，其余四舍五入并夹到允许范围。 */
+function clampAutoFillBatches(value: number): number {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_SETTINGS.autoFillBatches;
+  }
+  return Math.min(
+    MAX_AUTO_FILL_BATCHES,
+    Math.max(MIN_AUTO_FILL_BATCHES, Math.round(value)),
+  );
+}
 
 /** 点「插入示例」时追加到判定标准末尾，演示怎么改口径（不按观点或立场过滤）。 */
 const CRITERIA_EXAMPLE =
@@ -652,32 +664,38 @@ export function OptionsApp(): React.JSX.Element {
                       <div className="setting-copy">
                         <h2>预取批数</h2>
                         <p>
-                          提前加载几批内容。批数越多越不容易看到加载占位，也会多请求一些；默认三批。
+                          提前加载几批内容（{MIN_AUTO_FILL_BATCHES}–{MAX_AUTO_FILL_BATCHES} 批，默认三批）。批数越多越不容易看到加载占位，也会多请求一些。
                         </p>
                       </div>
-                      <div className="seg" role="group" aria-label="预取批数">
-                        {Array.from(
-                          {
-                            length:
-                              MAX_AUTO_FILL_BATCHES -
-                              MIN_AUTO_FILL_BATCHES +
-                              1,
-                          },
-                          (_, index) => MIN_AUTO_FILL_BATCHES + index,
-                        ).map((batches) => (
-                          <button
-                            key={batches}
-                            type="button"
-                            aria-pressed={draft.autoFillBatches === batches}
-                            disabled={!draft.autoFillFeed}
-                            onClick={() =>
-                              setDraft({ ...draft, autoFillBatches: batches })
-                            }
-                          >
-                            {batches} 批
-                          </button>
-                        ))}
-                      </div>
+                      <label className="field inline-number">
+                        <span>批数</span>
+                        <input
+                          type="number"
+                          min={MIN_AUTO_FILL_BATCHES}
+                          max={MAX_AUTO_FILL_BATCHES}
+                          step={1}
+                          value={draft.autoFillBatches}
+                          disabled={!draft.autoFillFeed}
+                          onChange={(event) => {
+                            const raw = event.target.value;
+                            setDraft({
+                              ...draft,
+                              autoFillBatches:
+                                raw === ""
+                                  ? DEFAULT_SETTINGS.autoFillBatches
+                                  : Number(raw),
+                            });
+                          }}
+                          onBlur={(event) =>
+                            setDraft({
+                              ...draft,
+                              autoFillBatches: clampAutoFillBatches(
+                                Number(event.target.value),
+                              ),
+                            })
+                          }
+                        />
+                      </label>
                     </div>
                     <div className="setting-row">
                       <div className="setting-copy">

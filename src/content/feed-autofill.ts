@@ -79,7 +79,7 @@ export interface AutoFillGate {
   /** 锚点距视口底部的距离。 */
   remainingPx: number;
   viewportHeight: number;
-  /** 用户设置的预取批数（1–4）。 */
+  /** 用户设置的预取批数（3–20）。 */
   prefetchBatches: number;
   /** 首屏已经自动补了几批。 */
   initialFills: number;
