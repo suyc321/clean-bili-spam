@@ -5,6 +5,7 @@
  */
 import type { AdapterScanResult, PageAdapter } from "./contract";
 import { createCardAdapter } from "./bilibili/create-card-scan";
+import type { ExtractedCard } from "./contract";
 
 /** 首页适配器只处理首页推荐流，不接管视频页/番剧页/专栏页等其他 www 路径。 */
 const HOME_PATHS = new Set(["/", "/index.html"]);
@@ -57,6 +58,7 @@ const adapters: PageAdapter[] = [
 /**
  * 扫描当前页面。
  * @param candidateCards 增量扫描的候选卡片；省略时全量扫描
+ * @param onCardExtracted 每张卡片刚提取完成时立即回调（不等整批扫描结束）
  * @returns 匹配适配器的扫描结果；无匹配时返回 unsupported 且不带任何卡片
  */
 export function scanCurrentPage(
@@ -64,6 +66,7 @@ export function scanCurrentPage(
   url: URL,
   nowMs = Date.now(),
   candidateCards?: Iterable<Element>,
+  onCardExtracted?: (card: ExtractedCard) => void,
 ): AdapterScanResult {
   const adapter = adapters.find((candidate) =>
     candidate.matches(url, document),
@@ -83,7 +86,7 @@ export function scanCurrentPage(
       ],
     };
   }
-  return adapter.scan(document, url, nowMs, candidateCards);
+  return adapter.scan(document, url, nowMs, candidateCards, onCardExtracted);
 }
 
 /** 返回已注册适配器列表的只读视图（供诊断与测试使用）。 */

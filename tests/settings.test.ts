@@ -4,6 +4,7 @@ import {
   DEFAULT_JUDGMENT_CRITERIA,
   DEFAULT_SETTINGS,
   MAX_JUDGMENT_CRITERIA_LENGTH,
+  mergeSettingsChange,
   normalizeSettings,
 } from "../src/domain/settings";
 
@@ -156,5 +157,58 @@ describe("设置归一化", () => {
     expect(
       normalizeSettings({ aiJudgmentCriteria: long }).aiJudgmentCriteria,
     ).toHaveLength(MAX_JUDGMENT_CRITERIA_LENGTH);
+  });
+
+  it("设置变更缺少或非法 showBadges 时保留当前开关，只有显式布尔值才覆盖", () => {
+    const current = { ...DEFAULT_SETTINGS, showBadges: true };
+
+    // storage 事件里的中间态/删除事件/损坏值都不能把 showBadges 兜底成 false。
+    expect(mergeSettingsChange(current, undefined).showBadges).toBe(true);
+    expect(mergeSettingsChange(current, null).showBadges).toBe(true);
+    expect(mergeSettingsChange(current, {}).showBadges).toBe(true);
+    expect(
+      mergeSettingsChange(current, { autoFillBatches: 2 }).showBadges,
+    ).toBe(true);
+    expect(
+      mergeSettingsChange(current, { showBadges: "false" }).showBadges,
+    ).toBe(true);
+
+    // 显式 false 才关闭，显式 true 才开启。
+    expect(mergeSettingsChange(current, { showBadges: false }).showBadges).toBe(
+      false,
+    );
+    expect(
+      mergeSettingsChange({ ...DEFAULT_SETTINGS, showBadges: false }, {
+        showBadges: true,
+      }).showBadges,
+    ).toBe(true);
+  });
+
+  it("复现旧逻辑风险：不完整设置对象的默认兜底会把 showBadges 变成 false", () => {
+    const current = { ...DEFAULT_SETTINGS, showBadges: true };
+    const partial = { autoFillBatches: 2 } as Parameters<
+      typeof normalizeSettings
+    >[0];
+    // 旧实现直接把 newValue 交给 normalizeSettings：缺少 showBadges 时落到
+    // DEFAULT_SETTINGS.showBadges=false，足以触发整页 removeAllBadges()。
+    expect(normalizeSettings(partial).showBadges).toBe(false);
+    // 新实现以当前设置为基线合并，缺失字段保持 true。
+    expect(mergeSettingsChange(current, partial).showBadges).toBe(true);
+  });
+
+  it("设置变更只覆盖本次出现的有效字段，其余字段保持原值", () => {
+    const current = {
+      ...DEFAULT_SETTINGS,
+      showBadges: true,
+      autoFillBatches: 2,
+      aiEndpoint: "https://example.invalid/v1",
+    };
+    const next = mergeSettingsChange(current, {
+      autoFillBatches: 4,
+      aiEndpoint: 123,
+    });
+    expect(next.autoFillBatches).toBe(4);
+    expect(next.aiEndpoint).toBe("https://example.invalid/v1");
+    expect(next.showBadges).toBe(true);
   });
 });

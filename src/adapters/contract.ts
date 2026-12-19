@@ -27,12 +27,15 @@ export interface PageAdapter {
    * 扫描页面，提取卡片与诊断信息。
    * @param candidateCards 候选卡片元素（增量扫描时由调用方提供新增卡片）；
    * 省略时扫描页面上全部卡片
+   * @param onCardExtracted 每张卡片刚提取完成时立即回调，供调用方不等整批
+   * 扫描结束就挂载/更新该卡片的徽章
    */
   scan(
     document: Document,
     url: URL,
     nowMs: number,
     candidateCards?: Iterable<Element>,
+    onCardExtracted?: (card: ExtractedCard) => void,
   ): AdapterScanResult;
 }
 

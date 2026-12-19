@@ -11,6 +11,7 @@ import type {
   ExtensionSettings,
 } from "../domain/types";
 import type { ExtractedCard } from "../adapters/contract";
+import { kcfDiagLog } from "./diag-log";
 
 /** 标签宿主元素的类名（挂在卡片根元素下，便于识别与清理）。 */
 export const HOST_CLASS = "kcf-badge-host";
@@ -443,6 +444,13 @@ export interface BadgeAction {
 const renderedStamps = new WeakMap<HTMLElement, string>();
 
 /**
+ * 每个徽章按钮当前绑定的点击处理函数。原地更新徽章时需要先解绑旧的、
+ * 再绑新的——新处理函数闭包里引用的 analysis/回调都是这一轮最新的，
+ * 旧的如果不解绑就会一直用上一轮的陈旧状态响应点击。
+ */
+const badgeClickHandlers = new WeakMap<HTMLButtonElement, (event: MouseEvent) => void>();
+
+/**
  * 已拉黑账号集合：由内容脚本从本地拉黑记录同步（refreshBlockedAccounts），
  * 渲染时用于把面板按钮初始化为「取消拉黑」状态。
  */
@@ -483,12 +491,7 @@ export function renderBadge(
 ): void {
   // 点击页面任意位置可关闭已展开的面板（全局只挂一次）。
   ensureOutsideClickListener();
-  const stamp = renderStamp(
-    card,
-    analysis,
-    settings,
-    onAiReview,
-  );
+  const stamp = renderStamp(card, analysis, settings, onAiReview);
   const existing = findHost(card.mount.cardElement);
   // 签名一致且 Shadow Root 存活时直接复用现有标签，保留面板展开状态。
   if (
@@ -498,31 +501,17 @@ export function renderBadge(
   ) {
     return;
   }
-  if (openSession?.host === existing) {
-    closeOpenPanel();
-  }
 
-  const host = getOrCreateHost(card.mount.cardElement);
-  const root = host.shadowRoot;
-  if (root === null) {
-    return;
-  }
-  renderedStamps.set(host, stamp);
-  root.replaceChildren();
+  // 旧徽章内容仅用于诊断日志；此时尚未改动任何 DOM。
+  const oldBadgeElement =
+    existing?.shadowRoot?.querySelector<HTMLButtonElement>("button.badge, .badge") ?? null;
+  const oldBadgeText = oldBadgeElement?.textContent ?? null;
+  const oldBadgeClass = oldBadgeElement?.className ?? null;
+  const oldBadgeAriaLabel = oldBadgeElement?.getAttribute("aria-label") ?? null;
+  const existingHostDamaged = existing !== undefined && existing.shadowRoot === null;
 
-  const style = document.createElement("style");
-  style.textContent = STYLE;
-  root.append(style);
-
-  const badge = document.createElement("button");
-  badge.type = "button";
-  badge.className = `badge ${badgeVariant(analysis)}`;
-  badge.textContent = badgeText(analysis);
-  badge.setAttribute("aria-expanded", "false");
-  badge.setAttribute("aria-haspopup", "true");
-  badge.setAttribute("aria-label", badgeAriaLabel(analysis));
-  root.append(badge);
-
+  // 先完整构建新面板，再进入提交阶段。buildPanel 会创建节点并渲染面板内容，
+  // 是整段流程中最容易抛错的部分；它抛错时旧宿主、旧徽章和旧面板必须原封不动。
   const { panel, setBlockedState } = buildPanel(
     card,
     analysis,
@@ -531,12 +520,61 @@ export function renderBadge(
     onAiReview,
     onOpenProfile,
     onBlock,
-    blockedAccountKeys.has(analysis?.accountKey ?? ""),
+    blockedAccountKeys.has(
+      analysis?.accountKey ?? card.accountKey ?? "",
+    ),
     // Esc 关闭时同步还原层级抬升（buildPanel 内的键盘处理先于本监听执行）。
     () => setPanelOpen(false),
   );
   panel.hidden = true;
-  root.append(panel);
+
+  // 徽章文案/配色/无障碍属性同样先算好，计算阶段抛错也不会碰到旧 DOM。
+  const nextBadgeClassName = `badge ${badgeVariant(analysis)}`;
+  const nextBadgeText = badgeText(analysis, card);
+  const nextBadgeAriaLabel = badgeAriaLabel(analysis, card);
+
+  // 以下为提交阶段。正常 DOM 写入不抛错；签名在全部提交完成后才写入，
+  // 即使这里意外抛错，下一次渲染也会自动重试。
+  if (openSession?.host === existing) {
+    closeOpenPanel();
+  }
+  const host = getOrCreateHost(card.mount.cardElement, card);
+  const root = host.shadowRoot;
+  if (root === null) {
+    throw new Error("徽章宿主缺少 Shadow Root");
+  }
+
+  // style 和徽章按钮只创建一次，之后复用同一节点原地更新。
+  let style = root.querySelector<HTMLStyleElement>("style");
+  if (style === null) {
+    style = document.createElement("style");
+    root.append(style);
+  }
+  style.textContent = STYLE;
+
+  let badgeElement = root.querySelector<HTMLButtonElement>("button.badge");
+  if (badgeElement === null) {
+    badgeElement = document.createElement("button");
+    badgeElement.type = "button";
+    root.append(badgeElement);
+  }
+  // 固定成 const：下面的 setPanelOpen/handleBadgeClick 是嵌套闭包，
+  // TypeScript 在闭包内不会保留对 let 变量的 null 收窄，这里用一个
+  // 类型明确的 const 别名，闭包捕获的就是非空的 HTMLButtonElement。
+  const badge: HTMLButtonElement = badgeElement;
+  badge.className = nextBadgeClassName;
+  badge.textContent = nextBadgeText;
+  badge.setAttribute("aria-expanded", "false");
+  badge.setAttribute("aria-haspopup", "true");
+  badge.setAttribute("aria-label", nextBadgeAriaLabel);
+
+  // 用新面板直接替换旧面板，避免先 remove 再 append 之间出现空档。
+  const oldPanel = root.querySelector(".panel");
+  if (oldPanel !== null) {
+    oldPanel.replaceWith(panel);
+  } else {
+    root.append(panel);
+  }
 
   /** 切换面板开合。展开时把面板搬到视口层，避免被卡片裁切。 */
   function setPanelOpen(open: boolean): void {
@@ -560,8 +598,9 @@ export function renderBadge(
       panel.focus();
       // 异步核对 B 站真实的拉黑状态：本地记录可能过期（用户可能已通过
       // B 站官方途径解除拉黑），核对后以真实状态为准并同步本地记录。
-      if (blockedStateProvider !== undefined && analysis !== undefined) {
-        void blockedStateProvider(analysis.uid).then((live) => {
+      const uidForState = analysis?.uid ?? card.uid;
+      if (blockedStateProvider !== undefined && uidForState !== undefined) {
+        void blockedStateProvider(uidForState).then((live) => {
           if (live !== null) {
             setBlockedState(live);
           }
@@ -578,14 +617,35 @@ export function renderBadge(
     badge.setAttribute("aria-expanded", "false");
   }
 
-  badge.addEventListener("click", (event) => {
+  const handleBadgeClick = (event: MouseEvent): void => {
     event.preventDefault();
     event.stopPropagation();
     // panel.hidden 的 IDL 类型是 string|boolean，本插件只写布尔值。
     setPanelOpen(panel.hidden === true);
+  };
+  const previousHandler = badgeClickHandlers.get(badge);
+  if (previousHandler !== undefined) {
+    badge.removeEventListener("click", previousHandler);
+  }
+  badge.addEventListener("click", handleBadgeClick);
+  badgeClickHandlers.set(badge, handleBadgeClick);
+  // 全部提交成功后才写入签名；中途抛错时旧签名保持不变，下一次会重试。
+  renderedStamps.set(host, stamp);
+  kcfDiagLog("badge-updated", card, {
+    oldBadgeText,
+    newBadgeText: nextBadgeText,
+    oldBadgeClass,
+    newBadgeClass: nextBadgeClassName,
+    oldBadgeAriaLabel,
+    newBadgeAriaLabel: nextBadgeAriaLabel,
+    contentChanged:
+      oldBadgeText !== nextBadgeText ||
+      oldBadgeClass !== nextBadgeClassName ||
+      oldBadgeAriaLabel !== nextBadgeAriaLabel,
+    hostReused: existing !== undefined && existing === host && !existingHostDamaged,
+    replacedDamagedHost: existingHostDamaged,
   });
 }
-
 interface OpenPanelSession {
   host: HTMLElement;
   panel: HTMLDivElement;
@@ -803,10 +863,25 @@ export function removeAllBadges(): void {
  * 查找或创建卡片上的标签宿主元素。
  * 静态定位的卡片会被改为 relative，保证标签的绝对定位正确。
  */
-function getOrCreateHost(cardElement: HTMLElement): HTMLElement {
+function getOrCreateHost(
+  cardElement: HTMLElement,
+  card?: ExtractedCard,
+): HTMLElement {
   const existing = findHost(cardElement);
+  let replacedDamaged = false;
   if (existing !== undefined) {
-    return existing;
+    if (existing.shadowRoot !== null) {
+      return existing;
+    }
+    // 宿主元素还在但 Shadow Root 丢失（例如被页面 clone 过），
+    // 这个节点已经不可用，只能删除并重建一个干净的宿主。
+    kcfDiagLog("host-removed-damaged", card, {
+      reason: "existing badge host has shadowRoot === null",
+      hostClassName: existing.className,
+      hostConnected: existing.isConnected,
+    });
+    existing.remove();
+    replacedDamaged = true;
   }
 
   const host = document.createElement("div");
@@ -817,6 +892,9 @@ function getOrCreateHost(cardElement: HTMLElement): HTMLElement {
   }
   host.attachShadow({ mode: "open" });
   cardElement.append(host);
+  kcfDiagLog("host-created", card, {
+    reason: replacedDamaged ? "damaged-host-rebuilt" : "no-existing-host",
+  });
   return host;
 }
 
@@ -826,6 +904,32 @@ function findHost(cardElement: HTMLElement): HTMLElement | undefined {
     element.classList.contains(HOST_CLASS),
   );
   return existing instanceof HTMLElement ? existing : undefined;
+}
+
+/**
+ * 卡片当前是否挂着标签宿主。
+ *
+ * 徽章宿主是插件手动 append 到卡片下的子节点，B 站的前端框架并不知道它的存在：
+ * 首页是 Vue 驱动的响应式列表，补位加载新一批内容时，Vue 有时会整体重绘已经
+ * 在屏幕上的旧卡片（而不只是追加新卡片），这个过程会把宿主当成「不认识的多余节点」
+ * 一并清掉。内容脚本用这个函数做自愈检测：发现宿主丢了就重新渲染一次。
+ */
+export function hasBadgeHost(cardElement: HTMLElement): boolean {
+  return findHost(cardElement) !== undefined;
+}
+
+/**
+ * 让一张卡片的渲染状态签名失效，迫使下一次 \`renderBadge\` 重新渲染。
+ *
+ * 渲染过程中抛错时由调用方调用：\`renderBadge\` 现在是事务式原地更新，失败时
+ * 旧宿主、旧徽章和旧面板保持不变；作废签名后，下一轮扫描/渲染会自然重试并
+ * 更新内容，而不是先删掉宿主等下一轮再重建。
+ */
+export function invalidateBadgeStamp(cardElement: HTMLElement): void {
+  const host = findHost(cardElement);
+  if (host !== undefined) {
+    renderedStamps.delete(host);
+  }
 }
 
 /**
@@ -845,6 +949,8 @@ function renderStamp(
       : undefined;
   return JSON.stringify({
     cardKey: card.cardKey,
+    accountKey: card.accountKey ?? null,
+    uid: card.uid ?? null,
     displayName: analysis?.displayName ?? card.displayName,
     aiEnabled: settings.aiEnabled && onAiReview !== undefined,
     // AI 判定失败态必须进签名：徽章文本与配色都依赖它，
@@ -967,12 +1073,18 @@ function buildPanel(
     analysis?.displayName ?? card.displayName ?? "未识别账号";
   copy.append(title);
 
+  const hasKnownAccount =
+    analysis !== undefined ||
+    card.accountKey !== undefined ||
+    card.uid !== undefined;
   const meta = document.createElement("p");
   meta.className = "meta";
   meta.textContent =
-    analysis === undefined
-      ? "未解析出稳定 UID，本卡片不会写入本地观察库。"
-      : `已观察 ${analysis.observedVideos} 条投稿`;
+    analysis !== undefined
+      ? `已观察 ${analysis.observedVideos} 条投稿`
+      : hasKnownAccount
+        ? "已识别账号，正在读取本地分析结果；可先直接拉黑。"
+        : "未解析出稳定 UID，本卡片不会写入本地观察库。";
   copy.append(meta);
 
   // 公开名片数据（需用户在设置页开启补全）。只展示，并已由 review-client
@@ -1070,7 +1182,14 @@ function buildPanel(
     panel.append(body);
   }
 
-  if (analysis !== undefined) {
+  // 只要有任一可用动作就渲染操作区。分析结果未就绪时，深度判定 /
+  // 拉黑仍可单独出现；名单处置依赖 analysis.disposition，等分析到了再显示。
+  const hasActions =
+    analysis !== undefined ||
+    onOpenProfile !== undefined ||
+    onBlock !== undefined ||
+    (settings.aiEnabled && onAiReview !== undefined);
+  if (hasActions) {
     // 重新判定、深度判定、拉黑放在上面；名单三个收到分隔线下面。
     const actions = document.createElement("div");
     actions.className = "actions";
@@ -1109,48 +1228,54 @@ function buildPanel(
     if (decide.childElementCount > 0) {
       actions.append(decide);
     }
-    marks.append(
-      actionButton(
-        analysis.disposition === "ignored" ? "取消忽略" : "忽略",
-        false,
-        () =>
-          onAction({
-            disposition: "ignored",
-            selected: analysis.disposition !== "ignored",
-          }),
-      ),
-      actionButton(
-        analysis.disposition === "whitelisted"
-          ? "移出白名单"
-          : "加入白名单",
-        false,
-        () =>
-          onAction({
-            disposition: "whitelisted",
-            selected: analysis.disposition !== "whitelisted",
-          }),
-      ),
-      actionButton(
-        analysis.disposition === "candidate"
-          ? "移出待处理"
-          : "加入待处理",
-        false,
-        () =>
-          onAction({
-            disposition: "candidate",
-            selected: analysis.disposition !== "candidate",
-          }),
-      ),
-    );
-    actions.append(marks);
-    panel.append(actions);
+    if (analysis !== undefined) {
+      marks.append(
+        actionButton(
+          analysis.disposition === "ignored" ? "取消忽略" : "忽略",
+          false,
+          () =>
+            onAction({
+              disposition: "ignored",
+              selected: analysis.disposition !== "ignored",
+            }),
+        ),
+        actionButton(
+          analysis.disposition === "whitelisted"
+            ? "移出白名单"
+            : "加入白名单",
+          false,
+          () =>
+            onAction({
+              disposition: "whitelisted",
+              selected: analysis.disposition !== "whitelisted",
+            }),
+        ),
+        actionButton(
+          analysis.disposition === "candidate"
+            ? "移出待处理"
+            : "加入待处理",
+          false,
+          () =>
+            onAction({
+              disposition: "candidate",
+              selected: analysis.disposition !== "candidate",
+            }),
+        ),
+      );
+      actions.append(marks);
+    }
+    if (actions.childElementCount > 0) {
+      panel.append(actions);
+    }
     if (onBlock !== undefined && blockConfirmOpen) {
       const confirmArea = document.createElement("div");
       confirmArea.className = "block-confirm";
+      const displayName =
+        analysis?.displayName ?? card.displayName ?? "该账号";
       const text = document.createElement("p");
       text.textContent = blockState === "blocked"
-        ? `确认取消拉黑「${analysis.displayName ?? card.displayName ?? "该账号"}」？`
-        : `确认拉黑「${analysis.displayName ?? card.displayName ?? "该账号"}」？拉黑是平台动作，可在 B 站设置或本插件的「取消拉黑」中撤销。`;
+        ? `确认取消拉黑「${displayName}」？`
+        : `确认拉黑「${displayName}」？拉黑是平台动作，可在 B 站设置或本插件的「取消拉黑」中撤销。`;
       confirmArea.append(text);
       const wasBlocked = blockState === "blocked";
       const yes = actionButton(
@@ -1170,7 +1295,11 @@ function buildPanel(
         renderPanelContent();
       });
       confirmArea.append(yes, no);
-      panel.insertBefore(confirmArea, actions);
+      if (actions.parentNode === panel) {
+        panel.insertBefore(confirmArea, actions);
+      } else {
+        panel.append(confirmArea);
+      }
     }
   }
 
@@ -1229,9 +1358,15 @@ export function isHighRisk(analysis: AccountAnalysis | undefined): boolean {
 }
 
 /** 标签短文本（emoji 前缀 + 当前判定状态）。 */
-function badgeText(analysis: AccountAnalysis | undefined): string {
+function badgeText(
+  analysis: AccountAnalysis | undefined,
+  card: ExtractedCard,
+): string {
   if (analysis === undefined) {
-    return "⚪ 无账号信息";
+    // 账号 UID 已解析但分析还没到：先挂中性徽章，拉黑入口已可用。
+    return card.accountKey !== undefined || card.uid !== undefined
+      ? "⚪ 无判定"
+      : "⚪ 无账号信息";
   }
   if (analysis.disposition === "whitelisted") {
     return "🔵 白名单";
@@ -1293,10 +1428,15 @@ function badgeVariant(analysis: AccountAnalysis | undefined): string {
 }
 
 /** 屏幕阅读器可读的完整标签描述（无 emoji，含操作提示）。 */
-function badgeAriaLabel(analysis: AccountAnalysis | undefined): string {
-  const name = analysis?.displayName ?? "该账号";
+function badgeAriaLabel(
+  analysis: AccountAnalysis | undefined,
+  card: ExtractedCard,
+): string {
+  const name = analysis?.displayName ?? card.displayName ?? "该账号";
   if (analysis === undefined) {
-    return `${name}：未解析出稳定账号，无法判定`;
+    return card.accountKey !== undefined || card.uid !== undefined
+      ? `${name}：已识别账号，尚无判定，点击查看或拉黑`
+      : `${name}：未解析出稳定账号，无法判定`;
   }
   if (analysis.disposition === "whitelisted") {
     return `${name}：白名单账号`;

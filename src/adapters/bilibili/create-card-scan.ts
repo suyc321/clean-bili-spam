@@ -76,8 +76,15 @@ export function createCardAdapter(config: CardScanConfig): PageAdapter {
     matches(url) {
       return config.matches(url);
     },
-    scan(document, url, nowMs, candidateCards) {
-      return scanCards(document, url, nowMs, config, candidateCards);
+    scan(document, url, nowMs, candidateCards, onCardExtracted) {
+      return scanCards(
+        document,
+        url,
+        nowMs,
+        config,
+        candidateCards,
+        onCardExtracted,
+      );
     },
   };
 }
@@ -132,6 +139,7 @@ function scanCards(
   nowMs: number,
   config: CardScanConfig,
   candidateCards?: Iterable<Element>,
+  onCardExtracted?: (card: ExtractedCard) => void,
 ): AdapterScanResult {
   const cardSelector = config.cardSelector ?? CARD_SELECTOR;
   const cardElements =
@@ -165,6 +173,8 @@ function scanCards(
       unresolvedIdentityCount += 1;
     }
     cards.push(extracted);
+    // 每识别出一张卡片就交给调用方立即渲染，不等整页/整批扫描结束。
+    onCardExtracted?.(extracted);
   }
 
   diagnostics.push({

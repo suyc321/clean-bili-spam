@@ -123,8 +123,23 @@ describe("完整识别管线（脱敏夹具）", () => {
     };
 
     const key = `uid:${MARKETING_UID}` as AccountKey;
+    // 已识别账号但分析结果还没到：先挂中性徽章，允许用户提前点击拉黑。
+    expect(badgeTextOf(undefined)).toBe("⚪ 无判定");
     // 无账号信息：解析不出稳定 UID 的卡片。
-    expect(badgeTextOf(undefined)).toContain("无账号信息");
+    document.body.replaceChildren();
+    const unknownElement = document.createElement("div");
+    document.body.append(unknownElement);
+    const unknownCard = {
+      ...card,
+      accountKey: undefined,
+      uid: undefined,
+      mount: { ...card.mount, cardElement: unknownElement },
+    };
+    renderBadge(unknownCard, undefined, DEFAULT_SETTINGS, async () => {});
+    expect(
+      unknownElement.querySelector(".kcf-badge-host")!.shadowRoot!
+        .querySelector(".badge")!.textContent,
+    ).toContain("无账号信息");
     // AI 结论：唯一需要展示的判定。
     expect(
       badgeTextOf({

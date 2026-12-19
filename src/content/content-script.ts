@@ -16,7 +16,11 @@ import type {
   PageSummary,
   VideoObservationInput,
 } from "../domain/types";
-import { DEFAULT_SETTINGS, normalizeSettings } from "../domain/settings";
+import {
+  DEFAULT_SETTINGS,
+  mergeSettingsChange,
+  normalizeSettings,
+} from "../domain/settings";
 import { sendRuntimeRequest } from "../messaging/protocol";
 import {
   fetchRelationAttribute,
@@ -33,6 +37,8 @@ import {
 import {
   isAccountBlocked,
   isHighRisk,
+  hasBadgeHost,
+  invalidateBadgeStamp,
   refreshAiUnavailable,
   refreshBlockedAccounts,
   removeAllBadges,
@@ -40,6 +46,7 @@ import {
   type BadgeAction,
 } from "./badge-renderer";
 import { accountsNeedingAutoReview } from "./auto-review";
+import { diagErrorText, kcfDiagLog } from "./diag-log";
 import {
   cardFieldsOf,
   seasonVideosOf,
@@ -81,8 +88,47 @@ const pendingCards = new Set<HTMLElement>();
  * 路由变化时清空。
  */
 const renderedCards = new Map<HTMLElement, ExtractedCard>();
+/**
+ * 记录卡片最近一次被观察到「缺宿主」的时间（Date.now()），用于自愈诊断日志
+ * 计算缺了多久；宿主恢复后清除。
+ */
+const missingHostSince = new WeakMap<HTMLElement, number>();
+
+function markHostMissing(cardElement: HTMLElement): number {
+  const existing = missingHostSince.get(cardElement);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const now = Date.now();
+  missingHostSince.set(cardElement, now);
+  return now;
+}
+
+function clearHostMissing(cardElement: HTMLElement): void {
+  missingHostSince.delete(cardElement);
+}
 /** 设置缓存；Service Worker 不可达时退回默认值。 */
 let settings: ExtensionSettings = DEFAULT_SETTINGS;
+/** 最近一次 storage.onChanged 设置变更的摘要，供 remove-all-badges 诊断对齐。 */
+let lastSettingsChange:
+  | {
+      atMs: number;
+      source: "storage.onChanged";
+      previousShowBadges: boolean;
+      nextShowBadges: boolean;
+      incomingIsObject: boolean;
+      incomingShowBadgesType: string;
+      incomingShowBadgesValue: unknown;
+    }
+  | undefined;
+
+/** 诊断输出用设置快照：保留全部开关，但绝不输出 API Key。 */
+function settingsForDiag(value: ExtensionSettings): Record<string, unknown> {
+  return {
+    ...value,
+    aiApiKey: value.aiApiKey === "" ? "" : "[redacted]",
+  };
+}
 /** 本地设置是否已读到；根节点晚到时据此决定要不要立刻补扫。 */
 let settingsLoaded = false;
 /** 本地设置读到之前不盖，避免把用户关掉的遮罩先闪一下。 */
@@ -143,6 +189,11 @@ let pendingSettingsRefresh = false;
 /** 与 local-state 的设置键一致。内容脚本只听变更，不写存储。 */
 const SETTINGS_STORAGE_KEY = "kcf:settings:v1";
 
+/** 自愈巡检间隔：比防抖/补位节奏慢一点即可，不需要很及时。
+ * 必须声明在 void initialize() 之前——initialize() 会同步跑到
+ * attachPageObserver() 里用到这个常量，TDZ/声明顺序错了会直接炸整个初始化。 */
+const UI_HEAL_INTERVAL_MS = 1_500;
+
 void initialize();
 
 /** 初始化：先按本地开关盖广告，再扫描、入库和判定。 */
@@ -188,8 +239,54 @@ async function initialize(): Promise<void> {
   }
 
   syncAds(document);
+  // 首屏徽章要等 B 站自己的 Vue hydration 跑完再挂，否则会被 hydration
+  // mismatch 清理掉——这是用真实扩展在真实浏览器里实测确认的真问题：
+  // hydration 发生在页面加载后约 0.3～0.8 秒内，会把当时已经挂好的宿主当成
+  // SSR 产物里不存在的多余节点，逐个 removeChild 删掉。插件自己的同步补画
+  // 几毫秒内就能补回来，但既然知道这个窗口存在，不如干脆避开它：等 `load`
+  // 事件（通常晚于 hydration 完成）再做首屏扫描。广告遮罩不受影响，上面
+  // `syncAds(document)` 已经先做过了，不需要等。
+  await waitForHydrationSettled();
   await scanAndRender(true);
 }
+
+/**
+ * 等到页面 `load` 事件，或者等到 1.5 秒超时兜底——避免 `load` 异常晚到时
+ * 首屏徽章一直不出现。
+ *
+ * 必须在这里同步置位 `hydrationSettled`：它是唯一一处真正的信号源，
+ * `optimisticallyPaintNewCards` 靠这个标记判断能不能在 SSR 卡片上动手。
+ */
+function waitForHydrationSettled(): Promise<void> {
+  if (document.readyState === "complete") {
+    hydrationSettled = true;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      hydrationSettled = true;
+      resolve();
+    };
+    window.addEventListener("load", finish, { once: true });
+    window.setTimeout(finish, 1_500);
+  });
+}
+
+/**
+ * 页面是否已经过了 B 站自己的 Vue hydration 窗口。
+ *
+ * 这是比 `settingsLoaded` 更早要卡住的一道口子：MutationObserver 的
+ * `optimisticallyPaintNewCards` 在 SSR 内容流式插入阶段就会同步触发
+ * （实测早至 ~200ms，远早于 `initialize()` 里那次首屏扫描），如果不单独
+ * 挡住这条路径，首屏徽章还是会抢在 hydration 完成前挂上去、被当成多余
+ * 节点清掉。
+ */
+let hydrationSettled = false;
 
 const WATCHED_CARD_SELECTOR =
   ".bili-video-card, .bili-live-card, .bili-feed-card, .floor-single-card, .video-page-card-small";
@@ -256,10 +353,67 @@ function attachPageObserver(root: HTMLElement): void {
     // 只关心视频卡片节点的新增，并把新增卡片收集为增量扫描候选，
     // 避免长列表页面上每次都全量遍历。广告遮罩不走这条防抖。
     let relevant = false;
+    // 本轮回调里新出现的顶层节点，批量交给一次 scanCurrentPage 乐观上色；
+    // 不按单个节点 === 比较，天然兼容「外壳本身匹配选择器」和「内部嵌套卡片」两种结构。
+    const newCardCandidates: Element[] = [];
     for (const mutation of mutations) {
       if (mutation.type === "attributes") {
         refreshAdCoverFrom(mutation.target);
         continue;
+      }
+      // B 站是 Vue 驱动的响应式列表：补位加载新一批时，Vue 有时会整体重绘
+      // 已经在屏幕上的旧卡片（不只是追加新卡片），把插件手动挂的徽章宿主当成
+      // 「不认识的多余节点」一并清掉。这种改动不会新增/移除卡片本身，
+      // 上面「只看 addedNodes 里的卡片节点」的判断捕捉不到。这里补一条：
+      // 只要某次子节点变化发生在一个已经记录在案、应该有徽章的卡片内部，
+      // 并且徽章宿主真的不见了，就把这张卡片重新排进待扫描集合。
+      const mutatedCard =
+        mutation.target instanceof Element
+          ? mutation.target.closest<HTMLElement>(WATCHED_CARD_SELECTOR)
+          : null;
+      if (
+        mutatedCard !== null &&
+        // 节点可能在同一个任务里连同宿主一起被整个删除；游离节点补画没有意义，
+        // 还会把它带进下一轮扫描，直到 pruneDetachedCards 才清掉。
+        mutatedCard.isConnected &&
+        renderedCards.has(mutatedCard) &&
+        settingsLoaded &&
+        settings.showBadges &&
+        !hasBadgeHost(mutatedCard)
+      ) {
+        // 先同步补画这一张，不等 350ms 防抖——否则即使稍后一定会恢复，
+        // 用户也会先看到一次看得见的闪烁。pendingCards 仍然要排进去，
+        // 用真正的重扫纠正这次同步重绘可能带的脏数据（节点被复用成别的视频）。
+        const missingCard = renderedCards.get(mutatedCard);
+        const missingSince = markHostMissing(mutatedCard);
+        kcfDiagLog("observer-repair-trigger", missingCard, {
+          reason: "tracked card mutated and badge host is missing",
+          missingForMs: Date.now() - missingSince,
+          mutationTargetClass:
+            mutation.target instanceof Element
+              ? typeof mutation.target.className === "string"
+                ? mutation.target.className
+                : undefined
+              : undefined,
+          removedCount: mutation.removedNodes.length,
+          addedCount: mutation.addedNodes.length,
+        });
+        try {
+          repairCardImmediately(mutatedCard);
+          if (hasBadgeHost(mutatedCard)) {
+            clearHostMissing(mutatedCard);
+          }
+        } catch (error) {
+          // 这里抛错不能让下面的 pendingCards/relevant 也跟着不执行。
+          console.error("[B站内容净化助手] 同步补画失败", error);
+          kcfDiagLog("render-catch", missingCard, {
+            stage: "mutation-observer-sync-repair",
+            error: diagErrorText(error),
+          });
+          invalidateBadgeStamp(mutatedCard);
+        }
+        pendingCards.add(mutatedCard);
+        relevant = true;
       }
       for (const node of mutation.addedNodes) {
         if (!(node instanceof Element)) {
@@ -277,8 +431,12 @@ function attachPageObserver(root: HTMLElement): void {
             relevant = true;
           }
         }
+        newCardCandidates.push(node);
         refreshAdCoverFrom(node);
       }
+    }
+    if (newCardCandidates.length > 0) {
+      optimisticallyPaintNewCards(newCardCandidates);
     }
     if (relevant || location.href !== previousUrl) {
       scheduleScan();
@@ -298,6 +456,52 @@ function attachPageObserver(root: HTMLElement): void {
       scheduleScan();
     }
   }, 1_000);
+  window.setInterval(healDamagedUi, UI_HEAL_INTERVAL_MS);
+}
+
+/**
+ * 周期性自愈：补回被 B 站自己的渲染悄悄清掉的徽章和遮罩。
+ *
+ * 上面 MutationObserver 的那条补丁只覆盖「我们能观察到子节点变化」的情况；
+ * 如果 B 站用了别的方式替换节点（比如整个父节点被替换引用），观察器可能完全
+ * 看不到这次变化。这里做兜底：定期检查已知卡片是否还挂着徽章宿主，
+ * 丢了就把它排进待扫描集合、触发一次真正的扫描——而不是直接拿 renderedCards
+ * 里可能已经过期的分析结果重绘：如果这张卡的 DOM 节点被 B 站复用成了另一条
+ * 视频，直接重绘会画出错的徽章，必须走 scanCurrentPage 重新从 DOM 里取一次。
+ */
+function healDamagedUi(): void {
+  if (!settingsLoaded) {
+    return;
+  }
+  let damaged = false;
+  if (settings.showBadges) {
+    for (const [element, card] of renderedCards) {
+      if (!element.isConnected) {
+        clearHostMissing(element);
+        continue;
+      }
+      if (!hasBadgeHost(element)) {
+        const missingSince = markHostMissing(element);
+        const missingForMs = Date.now() - missingSince;
+        kcfDiagLog("heal-missing-host", card, {
+          missingForMs,
+          missingSinceEpoch: missingSince,
+          cardConnected: true,
+        });
+        pendingCards.add(element);
+        damaged = true;
+      } else {
+        clearHostMissing(element);
+      }
+    }
+  }
+  if (damaged) {
+    scheduleScan();
+    return;
+  }
+  // 广告遮罩挂在槽位节点上，不在 renderedCards 里，没法用同一个判断复用；
+  // syncAds 本身的开销和一次正常扫描相当，按这个频率兜底可以接受。
+  syncAds(document);
 }
 
 /**
@@ -311,11 +515,32 @@ function observeSettingsChanges(): void {
     }
     const next = changes[SETTINGS_STORAGE_KEY].newValue;
     const previousAutoFillBatches = settings.autoFillBatches;
-    settings = normalizeSettings(
-      typeof next === "object" && next !== null
-        ? (next as Partial<ExtensionSettings>)
-        : {},
-    );
+    const previousSettings = settings;
+    const incomingIsObject =
+      typeof next === "object" && next !== null && !Array.isArray(next);
+    const incomingShowBadges = incomingIsObject
+      ? (next as Record<string, unknown>).showBadges
+      : undefined;
+    // 以当前设置为基线合并，而不是把缺失字段交给出厂默认值（showBadges
+    // 默认 false）。这样不完整的中间态写入不会误触发整页 removeAllBadges。
+    settings = mergeSettingsChange(settings, next);
+    lastSettingsChange = {
+      atMs: Date.now(),
+      source: "storage.onChanged",
+      previousShowBadges: previousSettings.showBadges,
+      nextShowBadges: settings.showBadges,
+      incomingIsObject,
+      incomingShowBadgesType: typeof incomingShowBadges,
+      incomingShowBadgesValue: incomingShowBadges,
+    };
+    kcfDiagLog("settings-changed", undefined, {
+      previousShowBadges: previousSettings.showBadges,
+      nextShowBadges: settings.showBadges,
+      incomingIsObject,
+      incomingShowBadgesType: typeof incomingShowBadges,
+      incomingShowBadgesValue: incomingShowBadges,
+      settings: JSON.stringify(settingsForDiag(settings)),
+    });
     coverReady = true;
     syncAds(document);
     syncSkeletonHideStyle();
@@ -623,41 +848,182 @@ function pruneDetachedCards(): void {
 
 /** 把已登记卡片按当前分析重绘。增量扫描后旧卡片的徽章也靠这次对齐。 */
 function renderRegisteredCards(): void {
+  // 徽章关闭时绝不绘制；清理由扫描末尾的 removeAllBadges 分支负责。
+  if (!settings.showBadges) {
+    return;
+  }
   for (const card of renderedCards.values()) {
-    const analysis =
-      card.accountKey === undefined ? undefined : analyses.get(card.accountKey);
-    // 先取到局部常量：闭包里 TS 不保留对 card 属性的窄化，
-    // 用 const 才能在「深度判定」回调里直接把它当 string 用。
-    const profileUid = card.uid;
-    renderBadge(
-      card,
-      analysis,
-      settings,
-      async (action) => {
-        if (analysis === undefined) {
-          return;
+    try {
+      renderOneRegisteredCard(card);
+    } catch (error) {
+      // renderBadge 现在是事务式原地更新：抛错时旧宿主/旧徽章/旧面板保持不变，
+      // 这里只需记录错误并作废渲染签名，让下一轮扫描/渲染自然重试。
+      console.error("[B站内容净化助手] 单张卡片渲染失败，已跳过", card.cardKey, error);
+      kcfDiagLog("render-catch", card, {
+        stage: "renderRegisteredCards",
+        error: diagErrorText(error),
+      });
+      invalidateBadgeStamp(card.mount.cardElement);
+    }
+  }
+}
+
+/**
+ * 把单张已登记卡片按当前分析重绘。
+ *
+ * 从 renderRegisteredCards 里拆出来，供两处复用：一是正常的整页重绘循环，
+ * 二是 MutationObserver 发现某张卡的徽章宿主被 B 站悄悄清掉时，不等 350ms
+ * 防抖扫描，直接同步补画这一张——否则即使最终一定会恢复，用户还是会先看到
+ * 一次肉眼可见的闪烁。
+ */
+function renderOneRegisteredCard(card: ExtractedCard): void {
+  const analysis =
+    card.accountKey === undefined ? undefined : analyses.get(card.accountKey);
+  // 先取到局部常量：闭包里 TS 不保留对 card 属性的窄化，
+  // 用 const 才能在「深度判定」回调里直接把它当 string 用。
+  const profileUid = card.uid;
+  // 拉黑不依赖 AI 判定或入库结果：只要账号 UID 已从 DOM 解析出来，
+  // 哪怕 analyses 里还没有这张卡的结果，也先提供可点击的拉黑入口。
+  const blockTarget: BlockTarget | undefined =
+    analysis !== undefined
+      ? {
+          accountKey: analysis.accountKey,
+          uid: analysis.uid,
+          ...(analysis.displayName === undefined
+            ? {}
+            : { displayName: analysis.displayName }),
+          ...(analysis.review.kind === "ai"
+            ? {
+                aiProbability:
+                  analysis.review.review.marketingProbability,
+              }
+            : {}),
         }
-        await applyDisposition(analysis, action);
-        await scanAndRender(true);
-      },
-      settings.aiEnabled && analysis !== undefined
-        ? () => runAiReview(analysis)
-        : undefined,
-      // 深度判定必须走 Service Worker：内容脚本没有 chrome.tabs。
-      profileUid === undefined
-        ? undefined
-        : async () => {
-            await sendRuntimeRequest("account.openProfile", {
-              uid: profileUid,
-            });
-          },
-      analysis === undefined || card.accountKey === undefined
-        ? undefined
-        : (action) => toggleBlock(analysis, action),
-      analysis === undefined ? undefined : () => verifyBlockState(analysis),
+      : card.accountKey !== undefined && profileUid !== undefined
+        ? {
+            accountKey: card.accountKey,
+            uid: profileUid,
+            ...(card.displayName === undefined
+              ? {}
+              : { displayName: card.displayName }),
+          }
+        : undefined;
+  renderBadge(
+    card,
+    analysis,
+    settings,
+    async (action) => {
+      if (analysis === undefined) {
+        return;
+      }
+      await applyDisposition(analysis, action);
+      await scanAndRender(true);
+    },
+    settings.aiEnabled && analysis !== undefined
+      ? () => runAiReview(analysis)
+      : undefined,
+    // 深度判定必须走 Service Worker：内容脚本没有 chrome.tabs。
+    profileUid === undefined
+      ? undefined
+      : async () => {
+          await sendRuntimeRequest("account.openProfile", {
+            uid: profileUid,
+          });
+        },
+    blockTarget === undefined
+      ? undefined
+      : (action) => toggleBlock(blockTarget, action),
+    blockTarget === undefined
+      ? undefined
+      : () => verifyBlockState(blockTarget),
+  );
+  syncDimCover(card.mount.cardElement, analysis);
+  syncBlockedCover(card.mount.cardElement, analysis, card.accountKey);
+}
+
+/**
+ * 同步补画一张卡片，并仍然把它排进待扫描集合、触发一次真正的防抖扫描。
+ *
+ * 立即重绘解决的是「看得见的闪烁」：用的是 renderedCards 里现有的（可能是上一轮
+ * 旧的）分析结果，先让徽章不消失。但如果 B 站是把这个 DOM 节点复用给了另一条
+ * 视频（而不只是清空了宿主），这里重绘出来的内容就是错的——所以仍然要走
+ * pendingCards + scheduleScan 的正常流程，用 scanCurrentPage 重新从 DOM 里
+ * 提取一次，correctly 纠正可能的脏数据。
+ */
+function repairCardImmediately(cardElement: HTMLElement): void {
+  const card = renderedCards.get(cardElement);
+  if (card !== undefined) {
+    renderOneRegisteredCard(card);
+  }
+}
+
+/**
+ * 乐观立即上色：一批新出现在 DOM 里的顶层节点，不等 350ms 防抖扫描，
+ * 立刻批量提取一次并画上徽章。
+ *
+ * 这条路径专门补「repairCardImmediately 管不到」的情况：如果 B 站的虚拟列表
+ * 是整个销毁重建卡片节点（而不是原地清空子节点），同一个账号/视频换了一个
+ * 全新的 DOM 元素，旧节点和新节点在 renderedCards 里是两个不同的键，
+ * 新节点此前从未挂过徽章宿主，走的是「新增卡片」分支而不是「宿主丢失」分支。
+ * 这里只认账号、不认 DOM 节点身份：提取出账号后，无论是否已有判定结果，
+ * 都先画一次（没有判定就是中性徽章），而不是等一次完整扫描+入库跑完。
+ * pendingCards 仍然照常排队，用真正的扫描结果纠正。
+ *
+ * 传入的候选是 MutationObserver 本轮看到的全部顶层新增节点（可能是卡片本身，
+ * 也可能是包着卡片的外壳，比如首页的 `.feed-card`/`.bili-feed-card`）。
+ * 不按「传入节点 === 提取结果」过滤——首页卡片外面套了一层不是适配器
+ * cardSelector 的外壳，那样过滤会让外壳命中的分支永远静默失败。
+ * 这里直接把 result.cards 里所有卡片都画一遍，并且一次性批量提取，
+ * 比逐个候选分别调用 scanCurrentPage 开销更小。
+ */
+function optimisticallyPaintNewCards(candidates: Iterable<Element>): void {
+  if (!settingsLoaded || !settings.showBadges || !hydrationSettled) {
+    // hydration 还没过去时，SSR 流式插入的卡片仍在持续出现；candidates 里的
+    // 卡片没在这里画，也不会丢——它们已经在调用方被 pendingCards.add 了，
+    // hydration 一过、首屏扫描一跑，会被正常的 scanAndRender 补上徽章。
+    return;
+  }
+  // 每提取出一张卡片就立刻渲染，不等这一批候选全部提取完。
+  const handled = new WeakSet<HTMLElement>();
+  const renderExtracted = (card: ExtractedCard): void => {
+    handled.add(card.mount.cardElement);
+    // 批量提取期间节点可能已经被移走（比如又被下一次 Vue 重建替换掉）；
+    // 游离节点画了也没用，下一轮 pruneDetachedCards 会清掉对应登记。
+    if (!card.mount.cardElement.isConnected) {
+      return;
+    }
+    try {
+      renderedCards.set(card.mount.cardElement, card);
+      renderOneRegisteredCard(card);
+    } catch (error) {
+      console.error("[B站内容净化助手] 乐观上色失败，已跳过", card.cardKey, error);
+      kcfDiagLog("render-catch", card, {
+        stage: "optimisticallyPaintNewCards",
+        error: diagErrorText(error),
+      });
+      invalidateBadgeStamp(card.mount.cardElement);
+    }
+  };
+  let result: ReturnType<typeof scanCurrentPage>;
+  try {
+    result = scanCurrentPage(
+      document,
+      new URL(location.href),
+      Date.now(),
+      candidates,
+      renderExtracted,
     );
-    syncDimCover(card.mount.cardElement, analysis);
-    syncBlockedCover(card.mount.cardElement, analysis);
+  } catch (error) {
+    // 提取阶段本身抛错不能把 MutationObserver 回调后面的 pendingCards/relevant
+    // 也带崩——那些状态更新是在调用方、这个函数返回之后才执行的。
+    console.error("[B站内容净化助手] 乐观上色的提取阶段失败", error);
+    return;
+  }
+  // 兼容未实现 onCardExtracted 回调的适配器：没在提取过程中处理过的卡片补一次。
+  for (const card of result.cards) {
+    if (!handled.has(card.mount.cardElement)) {
+      renderExtracted(card);
+    }
   }
 }
 
@@ -699,8 +1065,10 @@ function syncDimCover(
 function syncBlockedCover(
   cardElement: HTMLElement,
   analysis: AccountAnalysis | undefined,
+  fallbackAccountKey?: AccountKey,
 ): void {
-  if (analysis !== undefined && isAccountBlocked(analysis.accountKey)) {
+  const accountKey = analysis?.accountKey ?? fallbackAccountKey;
+  if (accountKey !== undefined && isAccountBlocked(accountKey)) {
     ensureCardCover(cardElement, {
       kind: "blocked",
       color: settings.coverColor,
@@ -837,11 +1205,33 @@ async function scanAndRender(force: boolean): Promise<void> {
       force || pendingCards.size === 0 ? undefined : [...pendingCards];
     pendingCards.clear();
 
+    // 每识别出一张卡片的账号信息就立刻单独渲染这一张，不等整批/整页扫描
+    // 完成，也不等 observations.ingest / 名片补全 / AI 判定返回。
+    const handledDuringScan = new WeakSet<HTMLElement>();
+    const renderDuringScan = (card: ExtractedCard): void => {
+      handledDuringScan.add(card.mount.cardElement);
+      renderedCards.set(card.mount.cardElement, card);
+      if (!settings.showBadges || !card.mount.cardElement.isConnected) {
+        return;
+      }
+      try {
+        renderOneRegisteredCard(card);
+      } catch (error) {
+        console.error("[B站内容净化助手] 单张卡片渲染失败，已跳过", card.cardKey, error);
+        kcfDiagLog("render-catch", card, {
+          stage: "scanAndRender-incremental",
+          error: diagErrorText(error),
+        });
+        invalidateBadgeStamp(card.mount.cardElement);
+      }
+    };
+
     const result = scanCurrentPage(
       document,
       new URL(location.href),
       Date.now(),
       candidates,
+      renderDuringScan,
     );
     // 只有解析出账号键、UID 与主页地址的卡片才可提交观察。
     // 健康度是整页指标（见 page-stats），不用来冻结单轮候选：增量扫描的
@@ -857,11 +1247,22 @@ async function scanAndRender(force: boolean): Promise<void> {
         card.uid !== undefined &&
         card.profileUrl !== undefined,
     );
-    // 登记本轮扫描到的卡片，供渲染与整页摘要使用。
+    // 登记本轮扫描到的卡片，供渲染与整页摘要使用，并兼容未调用提取回调的
+    // 适配器（回调已处理的卡片不重复渲染）。
     // 摘要按 renderedCards 去重统计，强制重扫不会重复累加。
     for (const card of result.cards) {
       renderedCards.set(card.mount.cardElement, card);
+      if (!handledDuringScan.has(card.mount.cardElement)) {
+        renderDuringScan(card);
+      }
     }
+    // 卡片一旦登记进 renderedCards，先立刻用现有 analyses 缓存渲染一次徽章；
+    // 不等待 ingestObservations / enrichFreshCards / AI 返回，也不依赖
+    // freshCards 是否为空（force 重扫时同样先让用户看到可点击的徽章）。
+    // 没有任何分析结果时 renderBadge 会画中性徽章；只要账号 UID 已解析，
+    // 面板里的拉黑入口已经可用。
+    renderRegisteredCards();
+
     const freshCards = resolvedCards.filter((card) => {
       const signature = cardSignature(card);
       const previous = processedCards.get(card.mount.cardElement);
@@ -900,12 +1301,20 @@ async function scanAndRender(force: boolean): Promise<void> {
     }
 
     if (!settings.showBadges) {
+      kcfDiagLog("remove-all-badges", undefined, {
+        reason: "showBadges-false",
+        showBadges: settings.showBadges,
+        badgeHostCount: document.querySelectorAll(".kcf-badge-host").length,
+        lastSettingsChange: JSON.stringify(lastSettingsChange ?? null),
+        settings: JSON.stringify(settingsForDiag(settings)),
+      });
       removeAllBadges();
       // 标签隐藏时弱化遮罩也一并拆掉：它是判定的可视化，不该单独留下。
       for (const card of renderedCards.keys()) {
         removeCardCover(card, "dim");
       }
     } else {
+      // 入库/补全拿到最新分析后二次刷新（签名去重，值未变时不会重建 DOM）。
       renderRegisteredCards();
     }
 
@@ -1223,8 +1632,16 @@ function markAiFailure(accountKey: AccountKey): void {
  * - 取消拉黑多发生在被拉黑账号的主页，与 B 站官方一致刷新，重新拉取关系
  *   状态和主页内容。
  */
+/** 拉黑只需要的账号信息：不依赖 analyses 缓存里是否已有判定结果。 */
+interface BlockTarget {
+  accountKey: AccountKey;
+  uid: string;
+  displayName?: string;
+  aiProbability?: number;
+}
+
 async function toggleBlock(
-  analysis: AccountAnalysis,
+  target: BlockTarget,
   action: "block" | "unblock",
 ): Promise<void> {
   // 1) 向 SW 取 CSRF 令牌（SW 校验 cookies 授权并读取 HttpOnly cookie）。
@@ -1254,7 +1671,7 @@ async function toggleBlock(
   try {
     await modifyRelation(
       action === "block" ? "block" : "unblock",
-      { uid: analysis.uid, csrf },
+      { uid: target.uid, csrf },
     );
   } catch (error) {
     showBlockError(
@@ -1265,18 +1682,18 @@ async function toggleBlock(
   // 3) 落本地审计并更新界面（成功才写；失败已在上方提示）。
   if (action === "block") {
     await addBlockedAccount({
-      accountKey: analysis.accountKey,
-      uid: analysis.uid,
-      ...(analysis.displayName === undefined
+      accountKey: target.accountKey,
+      uid: target.uid,
+      ...(target.displayName === undefined
         ? {}
-        : { displayName: analysis.displayName }),
-      ...(analysis.review.kind === "ai"
-        ? { aiProbability: analysis.review.review.marketingProbability }
-        : {}),
+        : { displayName: target.displayName }),
+      ...(target.aiProbability === undefined
+        ? {}
+        : { aiProbability: target.aiProbability }),
       blockedAtMs: Date.now(),
     });
   } else {
-    await removeBlockedAccount(analysis.accountKey);
+    await removeBlockedAccount(target.accountKey);
   }
   refreshBlockedAccounts((await getBlockedAccounts()).map((entry) => entry.accountKey));
 
@@ -1418,17 +1835,17 @@ function readPopupBlockAccounts(message: unknown): PopupBlockAccount[] {
  * 本地记录，并返回真实状态（接口失败/未登录返回 null，保持现状）。
  */
 async function verifyBlockState(
-  analysis: AccountAnalysis,
+  target: BlockTarget,
 ): Promise<boolean | null> {
-  const attribute = await fetchRelationAttribute(analysis.uid);
+  const attribute = await fetchRelationAttribute(target.uid);
   if (attribute === null) {
     return null;
   }
   const live = isBlockedAttribute(attribute);
-  const local = await isBlocked(analysis.accountKey);
+  const local = await isBlocked(target.accountKey);
   if (local && !live) {
     // 本地记录过期：用户已在 B 站侧解除拉黑，移除本地记录。
-    await removeBlockedAccount(analysis.accountKey);
+    await removeBlockedAccount(target.accountKey);
     refreshBlockedAccounts(
       (await getBlockedAccounts()).map((entry) => entry.accountKey),
     );

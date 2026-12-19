@@ -539,3 +539,50 @@ describe("AI 判定失败的徽章", () => {
     expect(badge.className).not.toContain("degraded");
   });
 });
+
+// 账号 UID 已解析但 analyses 里还没有结果时，徽章不能再等入库：先挂中性徽章，
+// 面板里的拉黑入口必须立刻可用。
+describe("账号已识别但分析未就绪", () => {
+  beforeEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it("先显示中性徽章，并可直接完成拉黑二次确认", async () => {
+    const card = makeCard();
+    const actions: string[] = [];
+    renderBadge(
+      card,
+      undefined,
+      DEFAULT_SETTINGS,
+      async () => undefined,
+      undefined,
+      undefined,
+      async (action) => {
+        actions.push(action);
+      },
+    );
+    const host = requireHost(card.mount.cardElement);
+    const badge = host.shadowRoot!.querySelector<HTMLButtonElement>(".badge")!;
+    expect(badge.textContent).toBe("⚪ 无判定");
+    expect(badge.getAttribute("aria-label")).toContain("已识别账号");
+
+    badge.click();
+    const panelRoot = document.getElementById("kcf-panel-float")!.shadowRoot!;
+    expect(panelRoot.textContent).toContain("可先直接拉黑");
+    const blockButton = [
+      ...panelRoot.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent === "拉黑");
+    expect(blockButton).toBeDefined();
+    blockButton!.click();
+    const confirm = panelRoot.querySelector(".block-confirm")!;
+    expect(confirm.textContent).toContain("确认拉黑");
+    expect(actions).toEqual([]);
+    const confirmButton = [
+      ...confirm.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent === "确认拉黑")!;
+    confirmButton.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(actions).toEqual(["block"]);
+    removeAllBadges();
+  });
+});

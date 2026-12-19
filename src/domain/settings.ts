@@ -135,6 +135,52 @@ export function normalizeSettings(
 }
 
 /**
+ * 合并 storage.onChanged 里的设置新值。
+ *
+ * 与 normalizeSettings 的「缺失字段补出厂默认值」不同，这里以当前已生效的
+ * 设置为基线，只覆盖本次变更里类型正确的字段：
+ * - 非对象（undefined/null/数组/原始值）或字段缺失时保留当前值；
+ * - 尤其不能把缺失的 showBadges 交给默认值 false 兜底，否则一次不完整的
+ *   写入就会误触发整页 removeAllBadges()，造成所有徽章同时消失；
+ * - 只有显式传入布尔 showBadges 才改变徽章显隐开关。
+ */
+export function mergeSettingsChange(
+  current: ExtensionSettings,
+  incoming: unknown,
+): ExtensionSettings {
+  if (
+    typeof incoming !== "object" ||
+    incoming === null ||
+    Array.isArray(incoming)
+  ) {
+    return current;
+  }
+  const source = incoming as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...current };
+  for (const key of Object.keys(current) as Array<keyof ExtensionSettings>) {
+    const value = source[key];
+    // 类型必须与当前归一化值一致（boolean/string/number），避免异常数据
+    // 在 normalizeSettings 里触发 .trim 或产生不可预期字段。
+    if (value !== undefined && typeof value === typeof current[key]) {
+      merged[key] = value;
+    }
+  }
+  if (typeof source.showBadges !== "boolean") {
+    merged.showBadges = current.showBadges;
+  }
+  // 旧版布尔开关迁移：仅当本次变更没有给出新的 feedAdMode 时生效。
+  if (
+    typeof source.feedAdMode !== "string" &&
+    typeof source.coverFeedAds === "boolean"
+  ) {
+    merged.feedAdMode = source.coverFeedAds ? "cover" : "off";
+  }
+  return normalizeSettings(
+    merged as Partial<ExtensionSettings> & { coverFeedAds?: boolean },
+  );
+}
+
+/**
  * 归一化判定口径。
  * 空白、与内置标准完全相同，都存成空字符串，表示使用内置标准。
  */
