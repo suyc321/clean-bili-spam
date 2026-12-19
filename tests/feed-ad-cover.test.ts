@@ -71,6 +71,42 @@ describe("推荐流强插卡片", () => {
     expect(isForcedFeedCard(element)).toBe(false);
   });
 
+  it("赛事强插即使链接指向真实 /video/ 页面，也靠 badge 角标识别为强插", () => {
+    // 真实复现案例：B 站把"赛事"楼层强插位的跳转做成了指向真实视频页的
+    // 形式，光靠"没有 /video/ 链接"这条规则会漏判，需要 .badge > .floor-title
+    // 这个楼层专属角标兜底识别。
+    const element = feedCard(
+      "floor-single-card",
+      '<a href="https://www.bilibili.com/video/BV1Kzs36kErx/">' +
+        '<div class="badge"><svg class="icon icon-title"></svg>' +
+        '<span class="floor-title">赛事</span></div></a>',
+    );
+    expect(isForcedFeedCard(element)).toBe(true);
+  });
+
+  it("floor-title 角标必须在 .floor-single-card 范围内才生效", () => {
+    // 防止误伤：普通投稿卡片即使碰巧出现同名 class，也不应被当成强插。
+    const element = feedCard(
+      "bili-feed-card",
+      '<a href="https://www.bilibili.com/video/BV1xx411c7mD">' +
+        '<div class="badge"><span class="floor-title">赛事</span></div></a>',
+    );
+    expect(isForcedFeedCard(element)).toBe(false);
+  });
+
+  it("楼层槽位被复用成普通投稿后，badge 角标消失，不再误判为强插", () => {
+    const element = feedCard(
+      "floor-single-card",
+      '<a href="https://www.bilibili.com/video/BV1Kzs36kErx/">' +
+        '<div class="badge"><span class="floor-title">赛事</span></div></a>',
+    );
+    expect(isForcedFeedCard(element)).toBe(true);
+    // B 站把这个槽位复用成正常投稿：badge 随 Vue 重渲染一起消失。
+    element.innerHTML =
+      '<a href="https://www.bilibili.com/video/BV1yyy111c1aA">视频</a>';
+    expect(isForcedFeedCard(element)).toBe(false);
+  });
+
   it("没有链接的空壳不是强插，推荐位以外的链接也不算", () => {
     expect(isForcedFeedCard(feedCard("bili-feed-card", ""))).toBe(false);
     const nav = feedCard(

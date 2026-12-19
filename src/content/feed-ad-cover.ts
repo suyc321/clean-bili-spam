@@ -69,6 +69,14 @@ export function isForcedFeedCard(card: HTMLElement): boolean {
   if (!card.matches(CARD_SELECTOR)) {
     return false;
   }
+  // 楼层强插位（番剧/国创/综艺/赛事等）专属的分类角标：`.badge > .floor-title`。
+  // 只在 `.floor-single-card` 范围内生效，避免误伤其他地方同名的元素。
+  // 这个角标存在与否跟卡片有没有视频链接无关——B 站偶尔会把强插位的跳转
+  // 直接做成指向真实 `/video/BV...` 视频页的形式，这时候下面"没有视频
+  // 链接才算强插"那条规则会失效，需要这个角标作为独立信号兜底识别。
+  if (hasFloorTitleBadge(card)) {
+    return true;
+  }
   const hrefs = [...card.querySelectorAll("a[href]")].map(
     (anchor) => anchor.getAttribute("href") ?? "",
   );
@@ -76,6 +84,19 @@ export function isForcedFeedCard(card: HTMLElement): boolean {
     return false;
   }
   return hrefs.every((href) => !href.includes("/video/"));
+}
+
+/**
+ * 卡片是否带有楼层强插位的分类角标（`.badge > .floor-title`，文字如
+ * "番剧"/"国创"/"综艺"/"赛事"等）。只在 `.floor-single-card` 范围内
+ * 生效：槽位一旦被 B 站复用成普通投稿，这个角标会随 Vue 重渲染一起
+ * 消失，不会继续误判。
+ */
+function hasFloorTitleBadge(card: HTMLElement): boolean {
+  if (!card.matches(".floor-single-card")) {
+    return false;
+  }
+  return card.querySelector(".badge > .floor-title") !== null;
 }
 
 /** 一次广告处理动作，用于数据面板计数。 */
