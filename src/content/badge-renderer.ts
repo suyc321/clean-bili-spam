@@ -236,28 +236,6 @@ const STYLE = `
     line-height: 1.4;
   }
 
-  .block-confirm {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 0 0 10px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    background: rgba(255, 59, 48, 0.1);
-    color: #d70015;
-    font-size: 12px;
-    line-height: 1.45;
-  }
-
-  .block-confirm p {
-    flex: 1 1 100%;
-    margin: 0;
-  }
-
-  .block-confirm .action {
-    flex: 1 1 0;
-  }
-
   .actions {
     display: grid;
     gap: 8px;
@@ -318,13 +296,13 @@ const STYLE = `
   }
 
   .action.destructive {
-    background: rgba(255, 59, 48, 0.1);
-    color: #d70015;
+    background: #ff3b30;
+    color: #fff;
   }
 
   .action:hover { background: rgba(120, 120, 128, 0.18); }
   .action.primary:hover { background: #0066d6; }
-  .action.destructive:hover { background: rgba(255, 59, 48, 0.16); }
+  .action.destructive:hover { background: #e0291f; }
 
   .badge:focus-visible,
   .action:focus-visible {
@@ -387,11 +365,6 @@ const STYLE = `
       color: #e7f0ff;
     }
 
-    .block-confirm {
-      background: #3a1e22;
-      color: #ffc1c4;
-    }
-
     .action {
       background: rgba(120, 120, 128, 0.32);
       color: #f2f4f8;
@@ -427,8 +400,8 @@ const STYLE = `
     }
 
     .action.destructive {
-      background: rgba(255, 69, 58, 0.2);
-      color: #ffc1c4;
+      background: #ff453a;
+      color: #fff;
     }
   }
 `;
@@ -1051,9 +1024,8 @@ function buildPanel(
     }
   });
 
-  // 面板内容与内联状态（拉黑二次确认、已拉黑状态）分离：
+  // 面板内容与内联状态（已拉黑状态）分离：
   // 状态变化时局部重绘，不影响外层展开状态与焦点。
-  let blockConfirmOpen = false;
   let blockState: "none" | "blocked" = initialBlocked === true ? "blocked" : "none";
   const setBlockedState = (blocked: boolean): void => {
     blockState = blocked ? "blocked" : "none";
@@ -1212,13 +1184,17 @@ function buildPanel(
         ),
       );
     }
-    if (onBlock !== undefined && !blockConfirmOpen) {
+    if (onBlock !== undefined) {
+      const wasBlocked = blockState === "blocked";
       decide.append(
         actionButton(
-          blockState === "blocked" ? "取消拉黑" : "拉黑",
+          wasBlocked ? "取消拉黑" : "拉黑",
           false,
           async () => {
-            blockConfirmOpen = true;
+            // 不再二次确认：点一下立即生效。拉黑是可撤销的平台动作，
+            // 误触可以直接再点一次「取消拉黑」撤回，不需要额外确认步骤。
+            await onBlock(wasBlocked ? "unblock" : "block");
+            blockState = wasBlocked ? "none" : "blocked";
             renderPanelContent();
           },
           "destructive",
@@ -1266,40 +1242,6 @@ function buildPanel(
     }
     if (actions.childElementCount > 0) {
       panel.append(actions);
-    }
-    if (onBlock !== undefined && blockConfirmOpen) {
-      const confirmArea = document.createElement("div");
-      confirmArea.className = "block-confirm";
-      const displayName =
-        analysis?.displayName ?? card.displayName ?? "该账号";
-      const text = document.createElement("p");
-      text.textContent = blockState === "blocked"
-        ? `确认取消拉黑「${displayName}」？`
-        : `确认拉黑「${displayName}」？拉黑是平台动作，可在 B 站设置或本插件的「取消拉黑」中撤销。`;
-      confirmArea.append(text);
-      const wasBlocked = blockState === "blocked";
-      const yes = actionButton(
-        wasBlocked ? "确认取消拉黑" : "确认拉黑",
-        false,
-        async () => {
-          blockConfirmOpen = false;
-          // 平台调用成功后才翻转本地状态；失败则保持原状并重绘。
-          await onBlock(wasBlocked ? "unblock" : "block");
-          blockState = wasBlocked ? "none" : "blocked";
-          renderPanelContent();
-        },
-        "destructive",
-      );
-      const no = actionButton("取消", false, async () => {
-        blockConfirmOpen = false;
-        renderPanelContent();
-      });
-      confirmArea.append(yes, no);
-      if (actions.parentNode === panel) {
-        panel.insertBefore(confirmArea, actions);
-      } else {
-        panel.append(confirmArea);
-      }
     }
   }
 

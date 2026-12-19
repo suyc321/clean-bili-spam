@@ -39,11 +39,10 @@ describe("弹出页与弹出层夜间对比度", () => {
       ".notice.ai-gaps",
       ".notice.hint",
       ".notice.ai-notice.primary",
-      ".block-confirm",
     ]) {
       expect(dark).toContain(selector);
     }
-    for (const color of ["#d5dbe6", "#e4eaf4", "#e7f0ff", "#ffc1c4"]) {
+    for (const color of ["#d5dbe6", "#e4eaf4", "#e7f0ff"]) {
       expect(dark).toContain(color);
       expect(channel(color)).toBeGreaterThan(0x90);
     }

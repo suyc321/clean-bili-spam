@@ -547,7 +547,7 @@ describe("账号已识别但分析未就绪", () => {
     document.body.replaceChildren();
   });
 
-  it("先显示中性徽章，并可直接完成拉黑二次确认", async () => {
+  it("先显示中性徽章，点一下拉黑按钮立即生效，不再二次确认", async () => {
     const card = makeCard();
     const actions: string[] = [];
     renderBadge(
@@ -574,15 +574,9 @@ describe("账号已识别但分析未就绪", () => {
     ].find((button) => button.textContent === "拉黑");
     expect(blockButton).toBeDefined();
     blockButton!.click();
-    const confirm = panelRoot.querySelector(".block-confirm")!;
-    expect(confirm.textContent).toContain("确认拉黑");
-    expect(actions).toEqual([]);
-    const confirmButton = [
-      ...confirm.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent === "确认拉黑")!;
-    confirmButton.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(actions).toEqual(["block"]);
+    expect(panelRoot.querySelector(".block-confirm")).toBeNull();
     removeAllBadges();
   });
 });

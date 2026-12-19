@@ -382,7 +382,7 @@ describe("面板拉黑按钮与二次确认", () => {
 
     }) as AccountAnalysis;
 
-  it("出现拉黑按钮，点击后先内联确认（不直接调用）", async () => {
+  it("出现拉黑按钮，点击立即调用平台动作（不再二次确认）", async () => {
     const target = card();
     const actions: string[] = [];
     renderBadge(
@@ -406,21 +406,10 @@ describe("面板拉黑按钮与二次确认", () => {
     )!;
     expect(blockButton).toBeDefined();
 
-    // 第一次点击只展开确认区，不触发平台动作。
     blockButton.click();
-    await Promise.resolve();
-    const confirm = panelRoot.querySelector(".block-confirm")!;
-    expect(confirm.textContent).toContain("确认拉黑");
-    expect(actions).toEqual([]);
-
-    // 确认后才真正调用，且动作类型为 block。
-    const confirmButton = [...confirm.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === "确认拉黑",
-    )!;
-    confirmButton.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(actions).toEqual(["block"]);
-    // 调用后面板回到按钮态（确认区消失）。
+    // 调用后面板回到按钮态；确认区这套旧 UI 已经整体移除。
     expect(panelRoot.querySelector(".block-confirm")).toBeNull();
   });
 
