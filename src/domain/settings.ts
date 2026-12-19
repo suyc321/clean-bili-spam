@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   autoFillFeed: true, // 隐藏广告后默认静默预取，尽量避免露出加载占位
   autoFillBatches: 3, // 默认提前预取三批，约覆盖三屏滚动
   hideHomeBanner: true, // 首页轮播常夹带活动/商业推广，默认隐藏，可在设置页恢复
+  blockKeywords: "", // 关键词屏蔽默认不启用
   retentionDays: 90,
   maxVideosPerAccount: 20,
   showOnboarding: true,
@@ -32,6 +33,9 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
 /** 自动补位可选的预取批数范围（默认 3；上限 20 防止误填超大值疯狂预取）。 */
 export const MIN_AUTO_FILL_BATCHES = 3;
 export const MAX_AUTO_FILL_BATCHES = 20;
+
+/** 关键词屏蔽规则的总长度上限（约几百条），避免每张卡片匹配过多规则。 */
+export const MAX_BLOCK_KEYWORDS_LENGTH = 5_000;
 
 /** 判定口径的长度上限，避免把单次判定的上下文撑得过长。 */
 export const MAX_JUDGMENT_CRITERIA_LENGTH = 2_000;
@@ -109,6 +113,9 @@ export function normalizeSettings(
     ),
     hideHomeBanner:
       input.hideHomeBanner ?? DEFAULT_SETTINGS.hideHomeBanner,
+    blockKeywords: (input.blockKeywords ?? DEFAULT_SETTINGS.blockKeywords)
+      .trim()
+      .slice(0, MAX_BLOCK_KEYWORDS_LENGTH),
     retentionDays: clampInteger(
       input.retentionDays ?? DEFAULT_SETTINGS.retentionDays,
       7,

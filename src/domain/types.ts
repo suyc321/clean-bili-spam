@@ -337,6 +337,12 @@ export interface ExtensionSettings {
    * 因此做成独立开关，不与 feedAdMode 绑定。
    */
   hideHomeBanner: boolean;
+  /**
+   * 关键词屏蔽规则（默认空）。每行一条，命中视频标题或 UP 主昵称的卡片
+   * 直接从页面隐藏。普通文字按「包含」匹配、不分大小写；写成 `/正则/` 按正则匹配。
+   * 纯本地，不发任何请求。
+   */
+  blockKeywords: string;
   /** 本地观察数据的保留天数（7-365）。 */
   retentionDays: number;
   /** 每个账号最多保留的投稿观察条数（5-50）。 */

@@ -8,7 +8,10 @@
  * - 载荷长度全部设上限，防止超大消息拖垮 Service Worker。
  */
 import { z } from "zod";
-import { MAX_JUDGMENT_CRITERIA_LENGTH } from "../domain/settings";
+import {
+  MAX_BLOCK_KEYWORDS_LENGTH,
+  MAX_JUDGMENT_CRITERIA_LENGTH,
+} from "../domain/settings";
 import type {
   AccountAnalysis,
   AccountKey,
@@ -84,6 +87,7 @@ const settingsPatchSchema = z
     autoFillFeed: z.boolean().optional(),
     autoFillBatches: z.number().optional(),
     hideHomeBanner: z.boolean().optional(),
+    blockKeywords: z.string().max(MAX_BLOCK_KEYWORDS_LENGTH).optional(),
     retentionDays: z.number().optional(),
     maxVideosPerAccount: z.number().optional(),
     showOnboarding: z.boolean().optional(),

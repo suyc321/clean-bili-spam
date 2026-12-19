@@ -94,6 +94,8 @@ const settingsSchema = z
     autoFillFeed: z.boolean().optional(),
     autoFillBatches: z.number().optional(),
     hideHomeBanner: z.boolean().optional(),
+    // 超长不拒绝整份设置：由 normalizeSettings 截断。
+    blockKeywords: z.string().optional(),
     // 旧版本布尔开关：仅用于向 feedAdMode 迁移，见 normalizeSettings。
     coverFeedAds: z.boolean().optional(),
     retentionDays: z.number().optional(),

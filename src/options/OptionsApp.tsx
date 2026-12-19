@@ -7,9 +7,11 @@ import {
   DEFAULT_JUDGMENT_CRITERIA,
   DEFAULT_SETTINGS,
   MAX_AUTO_FILL_BATCHES,
+  MAX_BLOCK_KEYWORDS_LENGTH,
   MAX_JUDGMENT_CRITERIA_LENGTH,
   MIN_AUTO_FILL_BATCHES,
 } from "../domain/settings";
+import { parseKeywordRules } from "../content/keyword-block";
 import type {
   DashboardState,
   ExtensionSettings,
@@ -38,6 +40,9 @@ function clampAutoFillBatches(value: number): number {
 const CRITERIA_EXAMPLE =
   "（标题里出现「全套」「网盘」「提取码」时提高概率；证据不足时仍选 uncertain）";
 
+/** 关键词屏蔽的示例规则：普通文字、正则、注释各一条。 */
+const KEYWORD_EXAMPLE = ["# 每行一条，# 开头是注释", "震惊", "/^【.*合集】/"].join("\n");
+
 export function OptionsApp(): React.JSX.Element {
   /** 面板状态（设置 + 名单），undefined 表示尚未加载完成。 */
   const [dashboard, setDashboard] = useState<DashboardState>();
@@ -59,6 +64,7 @@ export function OptionsApp(): React.JSX.Element {
   const [auditPage, setAuditPage] = useState(0);
   /** 判定标准折叠块：「插入示例」需要强制展开它，所以父组件持有引用。 */
   const criteriaFoldRef = useRef<HTMLDetailsElement>(null);
+  const keywordFoldRef = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
     void loadDashboard();
@@ -495,6 +501,7 @@ export function OptionsApp(): React.JSX.Element {
     return <main className="options-shell options-shell-loading">正在读取本地设置…</main>;
   }
 
+  const keywordRuleCount = parseKeywordRules(draft.blockKeywords).length;
   const auditCount = dashboard.aiAudit.length;
   const auditPageCount = Math.max(1, Math.ceil(auditCount / AUDIT_PAGE_SIZE));
   const auditPageIndex = Math.min(auditPage, auditPageCount - 1);
@@ -1009,6 +1016,60 @@ export function OptionsApp(): React.JSX.Element {
                         获取模型列表
                       </button>
                     </div>
+                    <FoldCard
+                      title="关键词屏蔽"
+                      {...(keywordRuleCount > 0 ? { count: keywordRuleCount } : {})}
+                      defaultOpen={false}
+                      foldRef={keywordFoldRef}
+                      tools={
+                        <>
+                          <button
+                            className="button"
+                            type="button"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              if (draft.blockKeywords.trim() === "") {
+                                setDraft({ ...draft, blockKeywords: KEYWORD_EXAMPLE });
+                              }
+                              const fold = keywordFoldRef.current;
+                              if (fold !== null && !fold.open) {
+                                fold.open = true;
+                              }
+                            }}
+                          >
+                            插入示例
+                          </button>
+                          <button
+                            className="button"
+                            type="button"
+                            disabled={draft.blockKeywords === ""}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              setDraft({ ...draft, blockKeywords: "" });
+                            }}
+                          >
+                            清空
+                          </button>
+                        </>
+                      }
+                    >
+                      <div className="field">
+                        <textarea
+                          aria-label="关键词屏蔽规则"
+                          maxLength={MAX_BLOCK_KEYWORDS_LENGTH}
+                          placeholder="每行一条，例如：震惊"
+                          value={draft.blockKeywords}
+                          onChange={(event) =>
+                            setDraft({ ...draft, blockKeywords: event.target.value })
+                          }
+                        />
+                        <span className="field-hint">
+                          标题或 UP 主昵称包含任意一条就从页面隐藏，不分大小写；写成 /正则/ 按正则匹配，# 开头的行是注释。作用于首页、搜索、播放页右侧推荐和热门页，不经过 AI，只在本机生效。
+                        </span>
+                      </div>
+                    </FoldCard>
                     <div className="setting-row">
                       <div className="setting-copy">
                         <h2>打印对话</h2>

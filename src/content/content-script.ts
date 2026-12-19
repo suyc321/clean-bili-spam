@@ -56,6 +56,13 @@ import { ensureCardCover, removeCardCover } from "./card-cover";
 import { waitForDocumentElement } from "./document-ready";
 import { syncHomeBanner } from "./home-banner";
 import {
+  KEYWORD_CARD_SELECTOR,
+  isKeywordHidden,
+  parseKeywordRules,
+  syncKeywordBlock,
+  type KeywordRule,
+} from "./keyword-block";
+import {
   AD_COVER_SELECTOR,
   isVideoPagePath,
   syncAdCovers,
@@ -403,8 +410,11 @@ function attachPageObserver(root: HTMLElement): void {
     for (const mutation of mutations) {
       if (mutation.type === "attributes") {
         refreshAdCoverFrom(mutation.target);
+        refreshKeywordFrom(mutation.target);
         continue;
       }
+      // 标题、昵称文字被改写时 target 在卡片内部，向上找到卡片重新判断。
+      refreshKeywordFrom(mutation.target, true);
       // B 站是 Vue 驱动的响应式列表：补位加载新一批时，Vue 有时会整体重绘
       // 已经在屏幕上的旧卡片（不只是追加新卡片），把插件手动挂的徽章宿主当成
       // 「不认识的多余节点」一并清掉。这种改动不会新增/移除卡片本身，
@@ -477,6 +487,7 @@ function attachPageObserver(root: HTMLElement): void {
         }
         newCardCandidates.push(node);
         refreshAdCoverFrom(node);
+        refreshKeywordFrom(node);
       }
     }
     if (newCardCandidates.length > 0) {
@@ -612,7 +623,7 @@ function resetAutoFillState(): void {
   autoFillExhausted = false;
 }
 
-/** 按当前设置同步广告处理，并把处理动作计入本地统计。 */
+/** 按当前设置同步广告处理与关键词屏蔽，并把广告处理动作计入本地统计。 */
 function syncAds(root: ParentNode): void {
   syncAdCovers(
     root,
@@ -621,6 +632,40 @@ function syncAds(root: ParentNode): void {
     location.pathname,
     reportAdAction,
   );
+  syncKeywordBlock(root, currentKeywordRules(), new URL(location.href));
+}
+
+/** 关键词规则按设置原文缓存：设置不变时不重复解析。 */
+let keywordRulesSource: string | undefined;
+let keywordRules: KeywordRule[] = [];
+
+function currentKeywordRules(): KeywordRule[] {
+  if (keywordRulesSource !== settings.blockKeywords) {
+    keywordRulesSource = settings.blockKeywords;
+    keywordRules = parseKeywordRules(settings.blockKeywords);
+  }
+  return keywordRules;
+}
+
+/**
+ * 新节点出现或卡片内容被 B 站改写（槽位复用成别的视频）时，重新判断这张卡。
+ * 与广告遮罩一样不走扫描防抖，避免命中的卡片先露出来再消失。
+ */
+function refreshKeywordFrom(node: Node, onlyInsideCard = false): void {
+  if (!coverReady || settings.blockKeywords === "") {
+    return;
+  }
+  const element = node instanceof Element ? node : node.parentElement;
+  if (element === null) {
+    return;
+  }
+  const card = element.closest<HTMLElement>(KEYWORD_CARD_SELECTOR);
+  // 变动发生在卡片外（如整个列表容器）时，新增的卡片由 addedNodes 处理，
+  // 这里不必把整个容器重扫一遍。
+  if (card === null && onlyInsideCard) {
+    return;
+  }
+  syncKeywordBlock(card ?? element, currentKeywordRules(), new URL(location.href));
 }
 
 /** 广告处理回调：只有真正发生状态变化时才会被调用。 */
@@ -1315,6 +1360,10 @@ async function scanAndRender(force: boolean): Promise<void> {
     renderRegisteredCards();
 
     const freshCards = resolvedCards.filter((card) => {
+      // 关键词已隐藏的卡片不入库，也不花 AI 判定。
+      if (isKeywordHidden(card.mount.cardElement)) {
+        return false;
+      }
       const signature = cardSignature(card);
       const previous = processedCards.get(card.mount.cardElement);
       if (!force && previous === signature) {
