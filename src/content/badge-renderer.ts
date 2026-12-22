@@ -1195,6 +1195,14 @@ function buildPanel(
             // 误触可以直接再点一次「取消拉黑」撤回，不需要额外确认步骤。
             await onBlock(wasBlocked ? "unblock" : "block");
             blockState = wasBlocked ? "none" : "blocked";
+            // 拉黑成功后自动关闭面板：卡片已被「已拉黑」遮罩盖住，面板留着只会挡视线。
+            // onBlock 失败时只弹提示、不写本地记录，用本地拉黑集判断是否真的成功，
+            // 失败则面板保持打开，方便重试。取消拉黑会刷新页面，不需要处理。
+            const accountKey = analysis?.accountKey ?? card.accountKey;
+            if (!wasBlocked && accountKey !== undefined && isAccountBlocked(accountKey)) {
+              onClose?.();
+              return;
+            }
             renderPanelContent();
           },
           "destructive",

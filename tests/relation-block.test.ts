@@ -413,6 +413,47 @@ describe("面板拉黑按钮与二次确认", () => {
     expect(panelRoot.querySelector(".block-confirm")).toBeNull();
   });
 
+  /** 打开面板并点「拉黑」；onBlock 成功与否由 succeed 决定。返回面板元素。 */
+  async function clickBlock(succeed: boolean): Promise<HTMLElement> {
+    refreshBlockedAccounts([]);
+    const target = card();
+    renderBadge(
+      target,
+      analysis(),
+      DEFAULT_SETTINGS,
+      async () => undefined,
+      undefined,
+      undefined,
+      async () => {
+        // 与内容脚本一致：成功才写入本地拉黑集，失败只弹提示。
+        if (succeed) {
+          refreshBlockedAccounts(["uid:123"]);
+        }
+      },
+    );
+    const host = target.mount.cardElement.querySelector<HTMLElement>(".kcf-badge-host")!;
+    host.shadowRoot!.querySelector<HTMLButtonElement>(".badge")!.click();
+    const panelRoot = document.getElementById("kcf-panel-float")!.shadowRoot!;
+    const panel = panelRoot.querySelector<HTMLElement>(".panel")!;
+    expect(panel.hidden).toBe(false);
+    [...panelRoot.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "拉黑")!
+      .click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return panel;
+  }
+
+  it("拉黑成功后自动关闭面板", async () => {
+    const panel = await clickBlock(true);
+    expect(panel.hidden).toBe(true);
+    refreshBlockedAccounts([]);
+  });
+
+  it("拉黑失败时面板保持打开，便于重试", async () => {
+    const panel = await clickBlock(false);
+    expect(panel.hidden).toBe(false);
+  });
+
   it("不提供 onBlock 时不显示拉黑按钮", () => {
     const target = card();
     renderBadge(target, analysis(), DEFAULT_SETTINGS, async () => undefined);
