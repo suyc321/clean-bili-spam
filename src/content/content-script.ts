@@ -55,6 +55,7 @@ import {
 import { ensureCardCover, removeCardCover } from "./card-cover";
 import { waitForDocumentElement } from "./document-ready";
 import { syncHomeBanner } from "./home-banner";
+import { syncAdblockTip } from "./adblock-tip";
 import {
   KEYWORD_CARD_SELECTOR,
   isKeywordHidden,
@@ -633,6 +634,7 @@ function syncAds(root: ParentNode): void {
     reportAdAction,
   );
   syncKeywordBlock(root, currentKeywordRules(), new URL(location.href));
+  syncAdblockTip(document, settings.feedAdMode, new URL(location.href));
 }
 
 /** 关键词规则按设置原文缓存：设置不变时不重复解析。 */
