@@ -48,7 +48,10 @@ const AD_MARKER_SELECTOR =
 
 /** 视频播放页的广告容器。 */
 const VIDEO_AD_SELECTOR =
-  ".ad-report, .video-resource-list .activity-m-v1, .video-page-special-card-small";
+  // 播放器下方、评论区上方的资源位 `.video-resource-list`：
+  // 活动横幅是 `.activity-m-v1`；2026-12-26 抓到同一位置的推广卡
+  // `a.promo-banner`（站外跳转，「立即查看」按钮）。
+  ".ad-report, .video-resource-list .activity-m-v1, .video-resource-list a.promo-banner, .video-page-special-card-small";
 
 /** 监听新增节点时使用的合并选择器（首页 + 视频页 + 广告标记）。 */
 export const AD_COVER_SELECTOR = `${CARD_SELECTOR}, ${VIDEO_AD_SELECTOR}, ${AD_MARKER_SELECTOR}`;

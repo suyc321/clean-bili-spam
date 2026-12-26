@@ -104,6 +104,18 @@ describe("视频播放页广告", () => {
     expect(coverOf(activity)).not.toBeNull();
   });
 
+  it("隐藏资源位里的站外推广卡 a.promo-banner（2026-12-26 实测结构）", () => {
+    document.body.innerHTML = `<div class="left-container"><div class="video-resource-list">
+      <div class="video-resource-list__item"><a href="https://www.huasheng.cn/?jumpfrom=player" class="promo-banner">
+        <div class="video-resource-card"><div class="video-resource-card__title">花生Pro也能做同款</div>
+        <span class="video-resource-card__action">立即查看</span></div></a></div></div></div>`;
+    const promo = document.querySelector<HTMLElement>("a.promo-banner")!;
+    syncAdCovers(document, "remove", "dark", VIDEO_PATH);
+    expect(promo.style.display).toBe("none");
+    syncAdCovers(document, "off", "dark", VIDEO_PATH);
+    expect(promo.style.display).toBe("");
+  });
+
   it("遮挡 special 推广卡，但不动普通推荐卡", () => {
     const { special, normal } = mountAdFixture();
     syncAdCovers(document, "cover", "dark", VIDEO_PATH);
